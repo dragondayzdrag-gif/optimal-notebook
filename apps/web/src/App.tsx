@@ -109,7 +109,7 @@ export default function App() {
     const data=await exportData(); const contents=JSON.stringify(data,null,2); const name='vault-terminal-'+new Date().toISOString().slice(0,10)+'.json';
     if (isNativeAndroid()) {
       await exportNativeJson(name,contents);
-      setMessage('RAW-данные сохранены в Documents/VaultTerminal');
+      setMessage('JSON сохранён и проверен в Documents/VaultTerminal');
       return;
     }
     const url=URL.createObjectURL(new Blob([contents],{type:'application/json'}));
