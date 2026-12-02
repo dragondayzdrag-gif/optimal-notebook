@@ -1,6 +1,11 @@
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = FULL;
 PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS vault_backups (
+  id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=64 AND id NOT GLOB '*[^0-9a-f]*'),
+  created_at TEXT NOT NULL,
+  data BLOB NOT NULL CHECK(typeof(data)='blob' AND length(data) BETWEEN 33 AND 358400 AND substr(data,1,4)=X'414c4231')
+);
 CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
 INSERT OR IGNORE INTO schema_migrations VALUES (1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
 CREATE TABLE IF NOT EXISTS devices (

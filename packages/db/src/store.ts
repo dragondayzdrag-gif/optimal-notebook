@@ -9,7 +9,27 @@ export class ConflictError extends Error {
   constructor(message: string, public current?: unknown) { super(message); }
 }
 export interface Device { id: string; name: string; role: 'client' | 'desktop'; revoked: number }
+export interface BackupMeta { id: string; createdAt: string; size: number }
+export const MAX_BACKUP_BYTES = 350 * 1024;
+const MAX_BACKUPS = 100;
+export class InvalidBackupError extends Error {}
+function validateBackup(id: string, data: Buffer) {
+  if (data.length < 33 || data.length > MAX_BACKUP_BYTES ||
+      data.toString('latin1', 0, 4) !== 'ALB1' ||
+      createHash('sha256').update(data).digest('hex') !== id) {
+    throw new InvalidBackupError();
+  }
+}
+function checkCapacity(count: number) {
+  if (count >= MAX_BACKUPS) throw new ConflictError('Достигнут предел в 100 резервных копий.');
+}
+const backupMeta = (row: Record<string, unknown>): BackupMeta => ({
+  id: String(row.id), createdAt: String(row.created_at), size: Number(row.size),
+});
 export interface StorageAdapter {
+  putBackup(id: string, data: Buffer): boolean | Promise<boolean>;
+  getBackup(id: string): Buffer | undefined | Promise<Buffer | undefined>;
+  listBackups(): BackupMeta[] | Promise<BackupMeta[]>;
   putNote(input: NoteInput): { note: Note; created: boolean } | Promise<{ note: Note; created: boolean }>;
   getNote(id: string): Note | undefined | Promise<Note | undefined>;
   listNotes(): Note[] | Promise<Note[]>;
@@ -54,6 +74,23 @@ export class SqliteStore implements StorageAdapter {
   }
   private event(entityType: 'note' | 'reminder', entityId: string, payload: Note | Reminder) {
     this.db.prepare('INSERT INTO sync_events(entity_type,entity_id,operation,payload,created_at) VALUES (?,?,\'upsert\',?,?)').run(entityType, entityId, JSON.stringify(payload), now());
+  }
+  putBackup(id: string, data: Buffer) {
+    validateBackup(id, data);
+    return this.transaction(() => {
+      if (this.db.prepare('SELECT 1 FROM vault_backups WHERE id=?').get(id)) return false;
+      const row = this.db.prepare('SELECT count(*) AS total FROM vault_backups').get()!;
+      checkCapacity(Number(row.total));
+      this.db.prepare('INSERT INTO vault_backups(id,created_at,data) VALUES (?,?,?)').run(id, now(), data);
+      return true;
+    });
+  }
+  getBackup(id: string) {
+    const row = this.db.prepare('SELECT data FROM vault_backups WHERE id=?').get(id);
+    return row ? Buffer.from(row.data as Uint8Array) : undefined;
+  }
+  listBackups() {
+    return this.db.prepare('SELECT id,created_at,length(data) AS size FROM vault_backups ORDER BY created_at DESC,id').all().map(backupMeta);
   }
   getNote(id: string): Note | undefined {
     const r = this.db.prepare('SELECT * FROM raw_notes WHERE id=?').get(id);
@@ -155,6 +192,7 @@ export class SqliteStore implements StorageAdapter {
 }
 
 const postgresSchema = `
+CREATE TABLE IF NOT EXISTS vault_backups (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, data BYTEA NOT NULL CHECK (octet_length(data) BETWEEN 33 AND 358400), CHECK (substring(data FROM 1 FOR 4) = decode('414c4231','hex')), CHECK (id = encode(sha256(data),'hex')));
 CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('client','desktop')), token_hash TEXT UNIQUE, revoked BOOLEAN NOT NULL DEFAULT FALSE, last_seen_at TEXT, cursor BIGINT NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES devices(id), expires_at BIGINT NOT NULL);
 CREATE TABLE IF NOT EXISTS raw_notes (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, text TEXT NOT NULL, content_type TEXT NOT NULL, client_created_at TEXT NOT NULL, server_received_at TEXT NOT NULL, source TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'SERVER_RECEIVED', vault_path TEXT, deleted BOOLEAN NOT NULL DEFAULT FALSE);
@@ -199,6 +237,26 @@ export class PostgresStore implements StorageAdapter {
   }
   private async query<T extends PgRow = PgRow>(text: string, values: unknown[]=[]): Promise<T[]> { await this.ready; return (await this.pool.query<T>(text,values)).rows; }
   private async transaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> { await this.ready; const client=await this.pool.connect(); try { await client.query('BEGIN'); const result=await fn(client); await client.query('COMMIT'); return result; } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); } }
+  async putBackup(id: string, data: Buffer) {
+    validateBackup(id, data);
+    return this.transaction(async client => {
+      // Параллельные загрузки проверяют общую квоту по очереди. Чтение остаётся доступным.
+      await client.query('LOCK TABLE vault_backups IN SHARE ROW EXCLUSIVE MODE');
+      const {rows} = await client.query('SELECT count(*) AS total, bool_or(id=$1) AS present FROM vault_backups', [id]);
+      if (rows[0].present) return false;
+      checkCapacity(Number(rows[0].total));
+      await client.query('INSERT INTO vault_backups(id,created_at,data) VALUES ($1,$2,$3)', [id, now(), data]);
+      return true;
+    });
+  }
+  async getBackup(id: string) {
+    const [row] = await this.query('SELECT data FROM vault_backups WHERE id=$1', [id]);
+    return row ? row.data as Buffer : undefined;
+  }
+  async listBackups() {
+    const rows = await this.query('SELECT id,created_at,octet_length(data) AS size FROM vault_backups ORDER BY created_at DESC,id');
+    return rows.map(backupMeta);
+  }
   async getNote(id: string) { const [row]=await this.query('SELECT * FROM raw_notes WHERE id=$1',[id]); return row ? asNote(row) : undefined; }
   async listNotes() { const rows=await this.query('SELECT * FROM raw_notes ORDER BY server_received_at DESC'); return rows.map(asNote); }
   async putNote(input: NoteInput) { return this.transaction(async client => { const existing=(await client.query<PgRow>('SELECT * FROM raw_notes WHERE id=$1 FOR UPDATE',[input.id])).rows[0]; if (existing) { const note=asNote(existing); for(const key of ['text','deviceId','clientCreatedAt','contentType','source'] as const) if(input[key]!==note[key]) throw new ConflictError('UUID уже принадлежит другому RAW-оригиналу. Обе версии сохранены на своих устройствах.',note); return {note,created:false}; } const receivedAt=now(); await client.query('INSERT INTO raw_notes(id,device_id,text,content_type,client_created_at,server_received_at,source) VALUES ($1,$2,$3,$4,$5,$6,$7)',[input.id,input.deviceId,input.text,input.contentType,input.clientCreatedAt,receivedAt,input.source]); const note:Note={...input,serverReceivedAt:receivedAt,status:'SERVER_RECEIVED'}; await client.query("INSERT INTO sync_events(entity_type,entity_id,operation,payload,created_at) VALUES ('note',$1,'upsert',$2,$3)",[note.id,JSON.stringify(note),now()]); return {note,created:true}; }); }

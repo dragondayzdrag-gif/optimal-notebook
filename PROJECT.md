@@ -24,3 +24,5 @@ Node.js 24+, TypeScript, React, Vite, Dexie, Hono, встроенный node:sql
 ## Источник требований
 
 [VAULT_TERMINAL_AGENT_SPEC.md](VAULT_TERMINAL_AGENT_SPEC.md).
+
+Добавлены независимые зашифрованные снимки Obsidian с восстановлением на ПК. Контракт, ограничения и откат описаны в [инструкции](docs/backup.md).
