@@ -6,6 +6,8 @@
     "api/[...path].ts": { "includeFiles": "dist/vercel.mjs" }
   },
   "routes": [
+    { "src": "/voice/vosk-worker-0\\.0\\.8\\.js", "headers": { "Content-Security-Policy": "default-src 'none'; script-src 'self' 'unsafe-eval'; connect-src 'self'; object-src 'none'" }, "continue": true },
+    { "src": "/(?!voice/vosk-worker-0\\.0\\.8\\.js$).*", "headers": { "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'" }, "continue": true },
     { "src": "/api/(.*)", "dest": "/api/[...path].ts" },
     { "handle": "filesystem" },
     { "src": "/(.*)", "dest": "/index.html" }

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const PROTOCOL_VERSION = '1';
-export const APP_VERSION = '0.1.10';
+export const APP_VERSION = '0.1.11';
 export const MAX_TEXT = 100_000;
 export const MAX_NOTE_TITLE = 160;
 /** Markdown mirror uploads are deliberately smaller than the API body limit. */
@@ -59,3 +59,35 @@ export interface VaultFileMeta {
   path: string; sha256: string; size: number; modifiedAt: string; uploadedAt: string; version: number;
 }
 export interface VaultSearchResult extends VaultFileMeta { excerpt: string; }
+
+export const ATTACHMENT_CHUNK_BYTES = 256 * 1024;
+export const MAX_ATTACHMENT_BYTES = 128 * 1024 * 1024;
+export const MAX_ATTACHMENT_CHUNKS = MAX_ATTACHMENT_BYTES / ATTACHMENT_CHUNK_BYTES;
+export const attachmentHashSchema = z.string().regex(/^[a-f0-9]{64}$/);
+export const attachmentChunkSchema = z.object({
+  data: z.string().min(4).max(4 * Math.ceil(ATTACHMENT_CHUNK_BYTES / 3)),
+  sha256: attachmentHashSchema,
+}).strict();
+export const attachmentInputSchema = z.object({
+  id: idSchema,
+  targetType: z.enum(['note', 'idea', 'reminder']),
+  targetId: idSchema,
+  filename: z.string().min(1).max(255).refine(name =>
+    !!name.trim() && name !== '.' && name !== '..' && !/[\\/\p{Cc}]/u.test(name)),
+  mimeType: z.string().max(150).regex(/^[\w!#$&^.+-]+\/[\w!#$&^.+-]+(?:;[ -~]+)?$/),
+  size: z.number().int().nonnegative().max(MAX_ATTACHMENT_BYTES),
+  sha256: attachmentHashSchema,
+  clientCreatedAt: dateSchema,
+}).strict();
+export type AttachmentInput = z.infer<typeof attachmentInputSchema>;
+export const attachmentSchema = attachmentInputSchema.extend({
+  deviceId: idSchema, serverReceivedAt: dateSchema,
+}).strict();
+export type Attachment = z.infer<typeof attachmentSchema>;
+export interface AttachmentPage {
+  attachments: Attachment[];
+  nextCursor: string;
+  hasMore: boolean;
+}
+export interface AttachmentChunkReceipt { id: string; index: number; sha256: string }
+export interface AttachmentChunk extends AttachmentChunkReceipt { data: string }

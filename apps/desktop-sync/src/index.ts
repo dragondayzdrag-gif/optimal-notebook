@@ -2,7 +2,9 @@ import { existsSync } from 'node:fs';
 import { loadEnvFile } from 'node:process';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { APP_VERSION, idSchema, PROTOCOL_VERSION, type Note, type SyncPage } from '../../../packages/shared/src/index';
+import { readdir } from 'node:fs/promises';
+import { APP_VERSION, idSchema, PROTOCOL_VERSION, type AttachmentPage, type Note, type SyncPage } from '../../../packages/shared/src/index';
+import { ingestAttachment } from './attachment-ingest';
 import { ensureVaultDirectory, ingestNote, readRegular, writeExclusive } from './ingest';
 import { scanVaultMarkdown } from './vault-export';
 
@@ -20,19 +22,32 @@ function desktopRequest(options:DesktopOptions) {
     if(!response.ok)throw new Error(`Сервер вернул HTTP ${response.status}`);return response.json() as Promise<T>;
   };
 }
+async function readCursors(stateDirectory: string, serverUrl: string) {
+  const cursors = {checkpoint: 0, 'attachment-checkpoint': 0};
+  for (const name of await readdir(stateDirectory)) {
+    const match = /^(checkpoint|attachment-checkpoint)-(\d+)-[a-f0-9-]+\.json$/.exec(name);
+    if (!match) continue;
+    const content=await readRegular(join(stateDirectory,name));
+    if (!content) continue;
+    const key = match[1] as keyof typeof cursors;
+    try {
+      const checkpoint=JSON.parse(content) as {serverUrl:string;cursor:number} | null;
+      if (checkpoint?.serverUrl === serverUrl && Number.isSafeInteger(checkpoint.cursor) &&
+          String(checkpoint.cursor) === match[2]) cursors[key] = Math.max(cursors[key], checkpoint.cursor);
+    } catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+  }
+  return cursors;
+}
+async function writeCursor(stateDirectory:string, prefix:string, cursor:number, serverUrl:string) {
+  // A checkpoint is committed after the page files. An interruption can only replay that page.
+  await writeExclusive(join(stateDirectory,`${prefix}-${cursor}-${randomUUID()}.json`),
+    JSON.stringify({serverUrl,cursor,createdAt:new Date().toISOString()}));
+}
 export async function syncVault(options:DesktopOptions) {
   validateDesktopOptions(options);
   const stateDirectory=await ensureVaultDirectory(options.root,'.vault-terminal');
-  // Each checkpoint is an immutable, uniquely named file. A crash can only replay a page.
-  const {readdir}=await import('node:fs/promises');
-  let cursor=0;
-  for(const name of await readdir(stateDirectory)) {
-    if(!/^checkpoint-\d+-[a-f0-9-]+\.json$/.test(name))continue;
-    const content=await readRegular(join(stateDirectory,name));
-    if(!content)continue;
-    const checkpoint=JSON.parse(content) as {serverUrl:string;cursor:number};
-    if(checkpoint.serverUrl===options.serverUrl && Number.isSafeInteger(checkpoint.cursor) && checkpoint.cursor>=0)cursor=Math.max(cursor,checkpoint.cursor);
-  }
+  const cursors = await readCursors(stateDirectory, options.serverUrl);
+  let cursor = cursors.checkpoint;
   const request=desktopRequest(options);
   let delivered=0;let conflicts=0;let more=true;
   while(more) {
@@ -47,10 +62,32 @@ export async function syncVault(options:DesktopOptions) {
       const result=await ingestNote(options.root,note);acknowledgements.push(result);delivered++;if(result.conflict)conflicts++;
     }
     await request('/api/v1/sync/ack',{method:'POST',body:JSON.stringify({cursor:next,notes:acknowledgements})});
-    if(next>cursor)await writeExclusive(join(stateDirectory,`checkpoint-${next}-${randomUUID()}.json`),JSON.stringify({serverUrl:options.serverUrl,cursor:next,createdAt:new Date().toISOString()}));
+    if(next>cursor)await writeCursor(stateDirectory,'checkpoint',next,options.serverUrl);
     cursor=next;more=page.hasMore;
   }
-  return {delivered,conflicts,cursor};
+  let attachmentsDelivered = 0;
+  let attachmentCursor = cursors['attachment-checkpoint'];
+  const health = await request<{attachmentVersion?: number}>('/api/health');
+  if (health.attachmentVersion === 1) {
+    more = true;
+    while (more) {
+      const page = await request<AttachmentPage>('/api/v1/attachments?cursor=' + attachmentCursor);
+      const next = Number(page.nextCursor);
+      if (!Number.isSafeInteger(next) || String(next) !== page.nextCursor || !Array.isArray(page.attachments) ||
+          typeof page.hasMore !== 'boolean' || next - attachmentCursor < page.attachments.length ||
+          (!page.attachments.length && (page.hasMore || next !== attachmentCursor))) {
+        throw new Error('Некорректный cursor вложений.');
+      }
+      for (const attachment of page.attachments) {
+        await ingestAttachment(options.root, attachment, request);
+        attachmentsDelivered++;
+      }
+      if (next > attachmentCursor) await writeCursor(stateDirectory,'attachment-checkpoint',next,options.serverUrl);
+      attachmentCursor = next;
+      more = page.hasMore;
+    }
+  }
+  return {delivered,conflicts,cursor,attachmentsDelivered,attachmentCursor};
 }
 /** Upload a revision-preserving Markdown mirror. It never deletes remote copies. */
 export async function exportVault(options:DesktopOptions) {

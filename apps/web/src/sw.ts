@@ -12,7 +12,7 @@ clientsClaim();
 // The new version waits until old tabs close; no forced reload while composing.
 self.addEventListener('sync', (event: Event & {tag?:string;waitUntil?: (promise:Promise<unknown>)=>void})=>{
   if(event.tag==='vault-terminal-sync') event.waitUntil?.(syncNow().then(async()=>{
-    if(await db.queue.filter(item=>!item.blocked).count()) throw new Error('Очередь ожидает повторной отправки');
+    if(await db.queue.filter(item=>!item.blocked).count() || await db.attachments.where('transfer').equals('pending').count()) throw new Error('Очередь ожидает повторной отправки');
   }));
 });
 self.addEventListener('notificationclick', event=>{

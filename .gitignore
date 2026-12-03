@@ -5,6 +5,7 @@ dist/
 !.env.example
 data/
 .vault-terminal/
+/Attachments/
 test-results/
 playwright-report/
 .test-data/

@@ -18,7 +18,9 @@ export function startServer() {
   app.use('*',async(c,next)=>{
     c.header('X-Content-Type-Options','nosniff');
     c.header('Referrer-Policy','no-referrer');
-    c.header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
+    c.header('Content-Security-Policy', c.req.path === '/voice/vosk-worker-0.0.8.js'
+      ? "default-src 'none'; script-src 'self' 'unsafe-eval'; connect-src 'self'; object-src 'none'"
+      : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
     await next();
   });
   app.use('*',serveStatic({root:'./dist/web'}));

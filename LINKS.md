@@ -9,6 +9,12 @@
 | POST /api/v1/session | Вход клиента по токену |
 | GET, POST /api/v1/notes | Чтение и сохранение записей |
 | GET /api/v1/notes/:id | Одна запись |
+| GET /api/v1/reminders/:id | Чтение напоминания авторизованным устройством |
+| GET /api/v1/attachments?cursor=0 | Авторизованное чтение списка завершённых вложений |
+| PUT /api/v1/attachments/:id/chunks/:index | Отправка части клиентским устройством |
+| PUT /api/v1/attachments/:id | Проверка и публикация полного вложения клиентским устройством |
+| GET /api/v1/attachments/:id/chunks/:index | Загрузка проверенной части авторизованным устройством |
+| GET /voice/vosk-model-small-ru-0.22.tgz, /voice/vosk-worker-0.0.8.js, /voice/pcm-capture.js | Публичные ресурсы локального распознавания и микрофона |
 | GET, POST /api/v1/reminders | Чтение и изменение напоминаний |
 | GET /api/v1/sync, POST /api/v1/sync/ack | Получение событий и подтверждение доставки, для записи в Obsidian нужен ПК |
 | GET, PUT /api/v1/vault/files | Открытое зеркало Markdown, запись только с ПК |

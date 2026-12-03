@@ -5,11 +5,14 @@ import { getCookie, setCookie } from 'hono/cookie';
 import { randomBytes } from 'node:crypto';
 import { z, ZodError } from 'zod';
 import { ConflictError, InvalidBackupError, MAX_BACKUP_BYTES, type Device, type StorageAdapter } from '../../../packages/db/src/store';
-import { idSchema, noteInputSchema, PROTOCOL_VERSION, reminderMutationSchema, safeVaultPath, vaultFileInputSchema } from '../../../packages/shared/src/index';
+import { AttachmentConflictError, InvalidAttachmentError } from '../../../packages/db/src/attachments';
+import { attachmentChunkSchema, attachmentInputSchema, idSchema, MAX_ATTACHMENT_CHUNKS, noteInputSchema, PROTOCOL_VERSION, reminderMutationSchema, safeVaultPath, vaultFileInputSchema } from '../../../packages/shared/src/index';
 
 export interface ServerOptions { authRequired: boolean; origin: string | string[]; secureCookies?: boolean }
 const backupId = z.string().regex(/^[0-9a-f]{64}$/);
 const backupInput = z.object({data: z.string().max(4 * Math.ceil(MAX_BACKUP_BYTES / 3))}).strict();
+const chunkIndex = z.string().regex(/^(0|[1-9]\d{0,2})$/).transform(Number).pipe(z.number().max(MAX_ATTACHMENT_CHUNKS - 1));
+const syncCursor = z.coerce.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 export function createApp(store: StorageAdapter, options: ServerOptions) {
   const app = new Hono<{Variables: {device: Device}}>();
   const rates = new Map<string, {count: number; reset: number}>();
@@ -25,7 +28,7 @@ export function createApp(store: StorageAdapter, options: ServerOptions) {
     if (c.req.method !== 'GET' && origin && !origins.includes(origin) && !localSameOrigin) return c.json({error: 'Недопустимый Origin'},403);
     await next();
   });
-  app.get('/api/health', c => c.json({ok: true, protocolVersion: PROTOCOL_VERSION, authRequired: options.authRequired, ...(options.authRequired ? {backupVersion: 1} : {})}));
+  app.get('/api/health', c => c.json({ok: true, protocolVersion: PROTOCOL_VERSION, authRequired: options.authRequired, attachmentVersion: 1, ...(options.authRequired ? {backupVersion: 1} : {})}));
   app.use('/api/v1/*', async (c, next) => {
     if (c.req.header('X-Protocol-Version') !== PROTOCOL_VERSION) return c.json({error: 'Несовместимая версия протокола. Обновите приложение.'},426);
     const deviceId = idSchema.safeParse(c.req.header('X-Device-Id'));
@@ -89,6 +92,34 @@ export function createApp(store: StorageAdapter, options: ServerOptions) {
     const note=await store.getNote(idSchema.parse(c.req.param('id')));
     return note ? c.json({note}) : c.json({error:'Заметка не найдена'},404);
   });
+  app.put('/api/v1/attachments/:id/chunks/:index', async c => {
+    const device = c.get('device');
+    if (device.role !== 'client') return c.json({error: 'Загружать вложения может только подключённое приложение'},403);
+    const id = idSchema.parse(c.req.param('id'));
+    const index = chunkIndex.parse(c.req.param('index'));
+    const input = attachmentChunkSchema.parse(await c.req.json());
+    const data = Buffer.from(input.data, 'base64');
+    if (data.toString('base64') !== input.data) throw new InvalidAttachmentError();
+    await store.putAttachmentChunk(device.id, id, index, data, input.sha256);
+    return c.json({id, index, sha256: input.sha256});
+  });
+  app.put('/api/v1/attachments/:id', async c => {
+    const device = c.get('device');
+    if (device.role !== 'client') return c.json({error: 'Загружать вложения может только подключённое приложение'},403);
+    const id = idSchema.parse(c.req.param('id'));
+    const input = attachmentInputSchema.parse(await c.req.json());
+    if (id !== input.id) throw new InvalidAttachmentError();
+    const result = await store.commitAttachment(device.id, input);
+    return c.json(result, result.created ? 201 : 200);
+  });
+  app.get('/api/v1/attachments', async c => c.json(await store.listAttachments(syncCursor.parse(c.req.query('cursor') ?? '0'))));
+  app.get('/api/v1/attachments/:id/chunks/:index', async c => {
+    const id = idSchema.parse(c.req.param('id'));
+    const index = chunkIndex.parse(c.req.param('index'));
+    const part = await store.getAttachmentChunk(id, index);
+    if (!part) return c.json({error:'Часть вложения не найдена'},404);
+    return c.json({id, index, sha256: part.sha256, data: Buffer.from(part.data).toString('base64')});
+  });
   app.put('/api/v1/vault/files', async c => {
     if (c.get('device').role !== 'desktop') return c.json({error:'Выгружать Obsidian может только подключённый ПК-агент'},403);
     const result=await store.putVaultFile(vaultFileInputSchema.parse(await c.req.json()));
@@ -100,7 +131,7 @@ export function createApp(store: StorageAdapter, options: ServerOptions) {
     return c.json({query,results:await store.searchVaultFiles(query)});
   });
   app.get('/api/v1/sync', async c => {
-    const cursor=z.coerce.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).parse(c.req.query('cursor') ?? '0');
+    const cursor=syncCursor.parse(c.req.query('cursor') ?? '0');
     return c.json(await store.sync(cursor));
   });
   app.post('/api/v1/sync/ack', async c => {
@@ -109,6 +140,10 @@ export function createApp(store: StorageAdapter, options: ServerOptions) {
     await store.acknowledge(c.get('device').id,input.cursor,input.notes); return c.json({ok:true});
   });
   app.get('/api/v1/reminders', async c => c.json({reminders:await store.listReminders()}));
+  app.get('/api/v1/reminders/:id', async c => {
+    const reminder = await store.getReminder(idSchema.parse(c.req.param('id')));
+    return reminder ? c.json({reminder}) : c.json({error:'Напоминание не найдено'},404);
+  });
   app.post('/api/v1/reminders', async c => {
     const input=reminderMutationSchema.parse(await c.req.json());
     if (input.baseVersion !== 0) return c.json({error:'Для новой записи baseVersion должен быть 0'},400);
@@ -122,8 +157,9 @@ export function createApp(store: StorageAdapter, options: ServerOptions) {
   });
   app.onError((error,c) => {
     if (error instanceof InvalidBackupError) return c.json({error:'Неверный формат, размер или контрольная сумма резервной копии'},400);
+    if (error instanceof InvalidAttachmentError) return c.json({error:'Неверный формат, размер или контрольная сумма части вложения'},400);
     if (error instanceof ZodError || error instanceof SyntaxError) return c.json({error:'Некорректный формат данных', details:error instanceof ZodError ? error.issues.map(i=>({path:i.path.join('.'),message:i.message})) : undefined},400);
-    if (error instanceof ConflictError) return c.json({error:error.message,current:error.current},409);
+    if (error instanceof ConflictError || error instanceof AttachmentConflictError) return c.json({error:error.message,current:error.current},409);
     console.error(JSON.stringify({operation:c.req.method+' '+c.req.routePath,error:error.name}));
     return c.json({error:'Ошибка сервера. Оригинал остаётся в локальной очереди.'},500);
   });

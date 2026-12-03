@@ -1,0 +1,10 @@
+Vosk Russian small model 0.22, Alpha Cephei. Apache License 2.0.
+Source: https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip
+Source SHA-256: 961d5ff98a17f4aa6de69864d0aa71fa5bac682301d2b5d17a3f24c5c99a46d4
+Repackaged as a gzip-compressed tar archive with "model/" as its root.
+Packaged .tgz SHA-256: e7f5b9d9b34c8d5dcd10caf886a26ba8bc096a46d91efbeb7b580c21117dbf57
+The model files are unchanged. See MODEL-LICENSE.txt.
+
+The generated vosk-worker-0.0.8.js is extracted from vosk-browser 0.0.8
+by Ciaran O'Reilly, Apache License 2.0.
+Source: https://github.com/ccoreilly/vosk-browser

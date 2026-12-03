@@ -1,6 +1,8 @@
 import { db, getSettings, type VaultDB, type QueueItem } from './db';
 import { APP_VERSION, PROTOCOL_VERSION, type Note, type Reminder, type ReminderMutation, type SyncPage } from '../../../packages/shared/src/index';
 
+import { syncAttachments } from './fileSync';
+
 export class ApiError extends Error {
   constructor(message:string,public status:number,public current?:unknown) { super(message); }
 }
@@ -24,6 +26,7 @@ export function syncNow(database=db,fetcher:typeof fetch=fetch,force=false):Prom
   const promise=run().finally(()=>running.delete(database)); running.set(database,promise); return promise;
 }
 async function runSync(database:VaultDB,fetcher:typeof fetch,force:boolean) {
+  if(typeof navigator!=='undefined' && navigator.onLine===false) return;
   await database.meta.put({key:'syncing',value:Date.now()});
   try {
     const queue=await database.queue.orderBy('seq').toArray();
@@ -88,6 +91,8 @@ async function runSync(database:VaultDB,fetcher:typeof fetch,force:boolean) {
       });
     } while(page.hasMore);
     await api('/api/v1/sync/ack',{method:'POST',body:JSON.stringify({cursor:page.nextCursor})},database,fetcher);
+    const fileError=await syncAttachments(database,fetcher,settings.serverUrl,force);
+    firstError??=fileError;
     await database.meta.put({key:'lastSync',value:new Date().toISOString()});
     await database.meta.put({key:'syncError',value:firstError ?? ''});
   } catch(error) {

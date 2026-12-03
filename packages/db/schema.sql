@@ -45,3 +45,23 @@ CREATE INDEX IF NOT EXISTS event_entity ON sync_events(entity_type, entity_id);
 CREATE TRIGGER IF NOT EXISTS protect_event_update BEFORE UPDATE ON sync_events BEGIN SELECT RAISE(ABORT, 'Append-only log'); END;
 CREATE TRIGGER IF NOT EXISTS protect_event_delete BEFORE DELETE ON sync_events BEGIN SELECT RAISE(ABORT, 'Append-only log'); END;
 CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY, device_id TEXT NOT NULL, operation TEXT NOT NULL, entity_id TEXT, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS attachment_uploads (
+  id TEXT PRIMARY KEY NOT NULL,
+  device_id TEXT NOT NULL REFERENCES devices(id),
+  updated_at TEXT NOT NULL,
+  bytes_received INTEGER NOT NULL DEFAULT 0 CHECK (bytes_received BETWEEN 0 AND 134217728)
+);
+CREATE INDEX IF NOT EXISTS attachment_upload_device ON attachment_uploads(device_id, updated_at);
+CREATE TABLE IF NOT EXISTS attachment_parts (
+  attachment_id TEXT NOT NULL REFERENCES attachment_uploads(id) ON DELETE CASCADE,
+  part_index INTEGER NOT NULL CHECK (part_index BETWEEN 0 AND 511),
+  sha256 TEXT NOT NULL CHECK (length(sha256)=64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
+  data BLOB NOT NULL CHECK (typeof(data)='blob' AND length(data) BETWEEN 1 AND 262144),
+  PRIMARY KEY (attachment_id, part_index)
+);
+CREATE TABLE IF NOT EXISTS attachment_manifests (
+  sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+  attachment_id TEXT NOT NULL UNIQUE REFERENCES attachment_uploads(id),
+  manifest TEXT NOT NULL
+);
+INSERT OR IGNORE INTO schema_migrations VALUES (4, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));

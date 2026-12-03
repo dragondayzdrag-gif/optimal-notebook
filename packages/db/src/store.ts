@@ -3,7 +3,12 @@ import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { Pool, type PoolClient } from 'pg';
-import type { Note, NoteInput, Reminder, ReminderMutation, SyncEvent, SyncPage, VaultFileInput, VaultFileMeta, VaultSearchResult } from '../../shared/src/index';
+import { MAX_ATTACHMENT_BYTES, type Attachment, type AttachmentInput, type AttachmentPage, type Note, type NoteInput, type Reminder, type ReminderMutation, type SyncEvent, type SyncPage, type VaultFileInput, type VaultFileMeta, type VaultSearchResult } from '../../shared/src/index';
+import {
+  AttachmentConflictError, AttachmentDigest, ATTACHMENT_PAGE_SIZE, checkAttachmentTarget, checkedChunk,
+  checkManifestRetry, checkUploadOwner, manifestResult, MAX_PENDING_BYTES, MAX_PENDING_COUNT,
+  pendingCutoff, sha256Bytes, attachmentPage, type StoredAttachmentChunk,
+} from './attachments';
 
 export class ConflictError extends Error {
   constructor(message: string, public current?: unknown) { super(message); }
@@ -27,6 +32,10 @@ const backupMeta = (row: Record<string, unknown>): BackupMeta => ({
   id: String(row.id), createdAt: String(row.created_at), size: Number(row.size),
 });
 export interface StorageAdapter {
+  putAttachmentChunk(deviceId: string, id: string, index: number, data: Buffer, sha256: string): void | Promise<void>;
+  commitAttachment(deviceId: string, input: AttachmentInput): {attachment: Attachment; created: boolean} | Promise<{attachment: Attachment; created: boolean}>;
+  listAttachments(cursor: number): AttachmentPage | Promise<AttachmentPage>;
+  getAttachmentChunk(id: string, index: number): StoredAttachmentChunk | undefined | Promise<StoredAttachmentChunk | undefined>;
   putBackup(id: string, data: Buffer): boolean | Promise<boolean>;
   getBackup(id: string): Buffer | undefined | Promise<Buffer | undefined>;
   listBackups(): BackupMeta[] | Promise<BackupMeta[]>;
@@ -74,6 +83,75 @@ export class SqliteStore implements StorageAdapter {
   }
   private event(entityType: 'note' | 'reminder', entityId: string, payload: Note | Reminder) {
     this.db.prepare('INSERT INTO sync_events(entity_type,entity_id,operation,payload,created_at) VALUES (?,?,\'upsert\',?,?)').run(entityType, entityId, JSON.stringify(payload), now());
+  }
+  putAttachmentChunk(deviceId: string, id: string, index: number, data: Buffer, sha256: string) {
+    checkedChunk(data, sha256);
+    this.transaction(() => {
+      let upload = this.db.prepare('SELECT * FROM attachment_uploads WHERE id=?').get(id);
+      if (!upload) {
+        this.db.prepare(`DELETE FROM attachment_uploads WHERE device_id=? AND updated_at<?
+          AND NOT EXISTS (SELECT 1 FROM attachment_manifests WHERE attachment_id=attachment_uploads.id)`).run(deviceId, pendingCutoff());
+        const quota = this.db.prepare(`SELECT count(*) AS total FROM attachment_uploads WHERE device_id=?
+          AND NOT EXISTS (SELECT 1 FROM attachment_manifests WHERE attachment_id=attachment_uploads.id)`).get(deviceId)!;
+        if (Number(quota.total) >= MAX_PENDING_COUNT) throw new AttachmentConflictError('Достигнут предел незавершённых вложений.');
+        this.db.prepare('INSERT INTO attachment_uploads(id,device_id,updated_at) VALUES (?,?,?)').run(id, deviceId, now());
+        upload = this.db.prepare('SELECT * FROM attachment_uploads WHERE id=?').get(id)!;
+      }
+      checkUploadOwner(deviceId, upload.device_id);
+      const previous = this.db.prepare('SELECT sha256,data FROM attachment_parts WHERE attachment_id=? AND part_index=?').get(id, index);
+      if (previous) {
+        if (previous.sha256 !== sha256) throw new AttachmentConflictError('Номер части уже занят другим содержимым.');
+        if (sha256Bytes(previous.data as Uint8Array) !== sha256) {
+          this.db.prepare('UPDATE attachment_parts SET data=? WHERE attachment_id=? AND part_index=?').run(data, id, index);
+        }
+        return;
+      }
+      if (this.db.prepare('SELECT 1 FROM attachment_manifests WHERE attachment_id=?').get(id)) {
+        throw new AttachmentConflictError('Манифест вложения уже сохранён.');
+      }
+      const quota = this.db.prepare(`SELECT COALESCE(sum(bytes_received),0) AS size FROM attachment_uploads WHERE device_id=?
+        AND NOT EXISTS (SELECT 1 FROM attachment_manifests WHERE attachment_id=attachment_uploads.id)`).get(deviceId)!;
+      if (Number(quota.size) + data.length > MAX_PENDING_BYTES || Number(upload.bytes_received) + data.length > MAX_ATTACHMENT_BYTES) {
+        throw new AttachmentConflictError('Достигнут предел размера незавершённых вложений.');
+      }
+      this.db.prepare('INSERT INTO attachment_parts(attachment_id,part_index,sha256,data) VALUES (?,?,?,?)').run(id, index, sha256, data);
+      this.db.prepare('UPDATE attachment_uploads SET updated_at=?,bytes_received=bytes_received+? WHERE id=?').run(now(), data.length, id);
+    });
+  }
+  commitAttachment(deviceId: string, input: AttachmentInput) {
+    return this.transaction(() => {
+      const upload = this.db.prepare('SELECT device_id FROM attachment_uploads WHERE id=?').get(input.id);
+      if (upload) checkUploadOwner(deviceId, upload.device_id);
+      const existing = this.db.prepare('SELECT sequence,manifest FROM attachment_manifests WHERE attachment_id=?').get(input.id);
+      if (existing) {
+        const attachment = manifestResult({sequence: existing.sequence, manifest: existing.manifest});
+        checkManifestRetry(input, attachment);
+        return {attachment, created: false};
+      }
+      const target = input.targetType === 'reminder'
+        ? this.db.prepare('SELECT id FROM reminders WHERE id=?').get(input.targetId)
+        : this.db.prepare('SELECT source FROM raw_notes WHERE id=?').get(input.targetId);
+      checkAttachmentTarget(input, target);
+      const digest = new AttachmentDigest(input);
+      const parts = this.db.prepare('SELECT part_index,sha256,data FROM attachment_parts WHERE attachment_id=? ORDER BY part_index').iterate(input.id);
+      for (const part of parts) digest.add(Number(part.part_index), {data: part.data as Uint8Array, sha256: String(part.sha256)});
+      digest.finish();
+      const attachment = {...input, deviceId, serverReceivedAt: now()};
+      if (!upload) this.db.prepare('INSERT INTO attachment_uploads(id,device_id,updated_at) VALUES (?,?,?)').run(input.id, deviceId, attachment.serverReceivedAt);
+      this.db.prepare('INSERT INTO attachment_manifests(attachment_id,manifest) VALUES (?,?)').run(input.id, JSON.stringify(attachment));
+      return {attachment, created: true};
+    });
+  }
+  listAttachments(cursor: number) {
+    const rows = this.db.prepare('SELECT sequence,manifest FROM attachment_manifests WHERE sequence>? ORDER BY sequence LIMIT ?')
+      .all(cursor, ATTACHMENT_PAGE_SIZE + 1);
+    return attachmentPage(rows.map(row => ({sequence: row.sequence, manifest: row.manifest})), cursor);
+  }
+  getAttachmentChunk(id: string, index: number) {
+    const row = this.db.prepare(`SELECT p.data,p.sha256 FROM attachment_parts p
+      JOIN attachment_manifests m ON m.attachment_id=p.attachment_id
+      WHERE p.attachment_id=? AND p.part_index=?`).get(id, index);
+    return row ? {data: row.data as Uint8Array, sha256: String(row.sha256)} : undefined;
   }
   putBackup(id: string, data: Buffer) {
     validateBackup(id, data);
@@ -233,10 +311,101 @@ export class PostgresStore implements StorageAdapter {
       connectionString, ssl: connectionString.includes('localhost') ? false : {rejectUnauthorized:true},
       max:options.maxConnections ?? 5, connectionTimeoutMillis:8_000, query_timeout:10_000, idleTimeoutMillis:10_000,
     });
-    this.ready=options.initializeSchema === false ? Promise.resolve() : this.pool.query(postgresSchema).then(()=>undefined);
+    this.ready=options.initializeSchema === false ? Promise.resolve() : this.pool.query(
+      postgresSchema + '\n' + readFileSync(resolve('packages/db/migrations/004_attachments.sql'), 'utf8'),
+    ).then(()=>undefined);
   }
   private async query<T extends PgRow = PgRow>(text: string, values: unknown[]=[]): Promise<T[]> { await this.ready; return (await this.pool.query<T>(text,values)).rows; }
   private async transaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> { await this.ready; const client=await this.pool.connect(); try { await client.query('BEGIN'); const result=await fn(client); await client.query('COMMIT'); return result; } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); } }
+  async putAttachmentChunk(deviceId: string, id: string, index: number, data: Buffer, sha256: string) {
+    checkedChunk(data, sha256);
+    await this.transaction(async client => {
+      // The same device's parallel uploads share a pending byte quota.
+      await client.query('SELECT id FROM devices WHERE id=$1 FOR NO KEY UPDATE', [deviceId]);
+      let [upload] = (await client.query('SELECT * FROM attachment_uploads WHERE id=$1', [id])).rows;
+      if (!upload) {
+        await client.query(`DELETE FROM attachment_uploads WHERE device_id=$1 AND updated_at<$2
+          AND NOT EXISTS (SELECT 1 FROM attachment_manifests WHERE attachment_id=attachment_uploads.id)`, [deviceId, pendingCutoff()]);
+        const [quota] = (await client.query(`SELECT count(*) AS total FROM attachment_uploads WHERE device_id=$1
+          AND NOT EXISTS (SELECT 1 FROM attachment_manifests WHERE attachment_id=attachment_uploads.id)`, [deviceId])).rows;
+        if (Number(quota.total) >= MAX_PENDING_COUNT) throw new AttachmentConflictError('Достигнут предел незавершённых вложений.');
+        await client.query('INSERT INTO attachment_uploads(id,device_id,updated_at) VALUES ($1,$2,$3) ON CONFLICT(id) DO NOTHING', [id, deviceId, now()]);
+        [upload] = (await client.query('SELECT * FROM attachment_uploads WHERE id=$1', [id])).rows;
+      }
+      checkUploadOwner(deviceId, upload.device_id);
+      const [previous] = (await client.query('SELECT sha256,data FROM attachment_parts WHERE attachment_id=$1 AND part_index=$2', [id, index])).rows;
+      if (previous) {
+        if (previous.sha256 !== sha256) throw new AttachmentConflictError('Номер части уже занят другим содержимым.');
+        if (sha256Bytes(previous.data as Buffer) !== sha256) {
+          await client.query('UPDATE attachment_parts SET data=$1 WHERE attachment_id=$2 AND part_index=$3', [data, id, index]);
+        }
+        return;
+      }
+      const committed = await client.query('SELECT 1 FROM attachment_manifests WHERE attachment_id=$1', [id]);
+      if (committed.rowCount) throw new AttachmentConflictError('Манифест вложения уже сохранён.');
+      const [quota] = (await client.query(`SELECT COALESCE(sum(bytes_received),0) AS size FROM attachment_uploads WHERE device_id=$1
+        AND NOT EXISTS (SELECT 1 FROM attachment_manifests WHERE attachment_id=attachment_uploads.id)`, [deviceId])).rows;
+      if (Number(quota.size) + data.length > MAX_PENDING_BYTES || Number(upload.bytes_received) + data.length > MAX_ATTACHMENT_BYTES) {
+        throw new AttachmentConflictError('Достигнут предел размера незавершённых вложений.');
+      }
+      await client.query('INSERT INTO attachment_parts(attachment_id,part_index,sha256,data) VALUES ($1,$2,$3,$4)', [id, index, sha256, data]);
+      await client.query('UPDATE attachment_uploads SET updated_at=$1,bytes_received=bytes_received+$2 WHERE id=$3', [now(), data.length, id]);
+    });
+  }
+  async commitAttachment(deviceId: string, input: AttachmentInput) {
+    return this.transaction(async client => {
+      await client.query('SELECT id FROM devices WHERE id=$1 FOR NO KEY UPDATE', [deviceId]);
+      const [upload] = (await client.query('SELECT device_id FROM attachment_uploads WHERE id=$1', [input.id])).rows;
+      if (upload) checkUploadOwner(deviceId, upload.device_id);
+      const [existing] = (await client.query<{sequence: unknown; manifest: unknown}>(
+        'SELECT sequence,manifest FROM attachment_manifests WHERE attachment_id=$1', [input.id],
+      )).rows;
+      if (existing) {
+        const attachment = manifestResult(existing);
+        checkManifestRetry(input, attachment);
+        return {attachment, created: false};
+      }
+      const [target] = (await client.query(
+        input.targetType === 'reminder' ? 'SELECT id FROM reminders WHERE id=$1' : 'SELECT source FROM raw_notes WHERE id=$1',
+        [input.targetId],
+      )).rows;
+      checkAttachmentTarget(input, target);
+      const digest = new AttachmentDigest(input);
+      let last = -1;
+      while (true) {
+        const {rows} = await client.query('SELECT part_index,sha256,data FROM attachment_parts WHERE attachment_id=$1 AND part_index>$2 ORDER BY part_index LIMIT 16', [input.id,last]);
+        for (const part of rows) {
+          last = Number(part.part_index);
+          digest.add(last, {data: part.data as Buffer, sha256: String(part.sha256)});
+        }
+        if (rows.length < 16) break;
+      }
+      digest.finish();
+      const attachment = {...input, deviceId, serverReceivedAt: now()};
+      if (!upload) {
+        await client.query('INSERT INTO attachment_uploads(id,device_id,updated_at) VALUES ($1,$2,$3) ON CONFLICT(id) DO NOTHING', [input.id, deviceId, attachment.serverReceivedAt]);
+        const [owner] = (await client.query('SELECT device_id FROM attachment_uploads WHERE id=$1', [input.id])).rows;
+        checkUploadOwner(deviceId, owner.device_id);
+      }
+      // Sequence allocation must follow commit order, or a reader could skip a late commit.
+      await client.query('LOCK TABLE attachment_manifests IN SHARE ROW EXCLUSIVE MODE');
+      await client.query('INSERT INTO attachment_manifests(attachment_id,manifest) VALUES ($1,$2)', [input.id, JSON.stringify(attachment)]);
+      return {attachment, created: true};
+    });
+  }
+  async listAttachments(cursor: number) {
+    const rows = await this.query<{sequence: unknown; manifest: unknown}>(
+      'SELECT sequence,manifest FROM attachment_manifests WHERE sequence>$1 ORDER BY sequence LIMIT $2',
+      [cursor, ATTACHMENT_PAGE_SIZE + 1],
+    );
+    return attachmentPage(rows, cursor);
+  }
+  async getAttachmentChunk(id: string, index: number) {
+    const [row] = await this.query(`SELECT p.data,p.sha256 FROM attachment_parts p
+      JOIN attachment_manifests m ON m.attachment_id=p.attachment_id
+      WHERE p.attachment_id=$1 AND p.part_index=$2`, [id, index]);
+    return row ? {data: row.data as Buffer, sha256: String(row.sha256)} : undefined;
+  }
   async putBackup(id: string, data: Buffer) {
     validateBackup(id, data);
     return this.transaction(async client => {
