@@ -13,6 +13,7 @@ import { prepareFiles, type StoredAttachment } from './fileData';
 import { getFileBlob } from './fileSync';
 import { currentNotes, noteIdentity, splitNoteText } from './notebook';
 import { VoiceRecorder, type VoiceRecording } from './VoiceRecorder';
+import { Modal } from './Modal';
 
 type Page='notebook'|'capture'|'inbox'|'ask'|'reminders'|'settings';
 const navigation=[{id:'capture',label:'Записать мысль',icon:Plus},{id:'notebook',label:'Заметки',icon:NotebookPen},{id:'inbox',label:'Входящие',icon:Inbox},{id:'ask',label:'Найти в записях',icon:Search},{id:'reminders',label:'Напоминания',icon:Bell},{id:'settings',label:'Настройки',icon:Settings2}] as const;
@@ -237,7 +238,7 @@ export default function App() {
     </div>
     {message&&<div className="toast" role="status"><span><Check size={17}/></span>{message}</div>}
     {syncPanel&&<Modal title="Состояние синхронизации" onClose={()=>setSyncPanel(false)}><div className="sync-stats"><Stat label="Локальные RAW-записи" value={originals.length.toString()}/><Stat label="Операций в очереди" value={(queue.length+pendingFiles.length).toString()}/><Stat label="Последний обмен" value={lastSync?date(lastSync):'Ещё не было'}/><Stat label="Заметок в Obsidian" value={notes.filter(n=>n.vaultPath).length.toString()}/></div>{pendingFiles.filter(f=>f.lastError).map(f=><div key={f.id} className="queue-error"><strong>{f.filename}</strong><p>{f.lastError}</p></div>)}{syncError&&<div className="alert error">{syncError}</div>}{queue.filter(q=>q.error).map(q=><div className="queue-error" key={q.operationId}><strong>{shortId(q.entityId)} · попыток: {q.attempts}</strong><p>{q.error}</p>{q.blocked&&q.entityType==='reminder'&&q.conflict!=null&&<button className="secondary" onClick={()=>report(preserveReminderConflict(q.entityId).then(()=>scheduleSync()))}>Сохранить локальную версию как копию</button>}</div>)}<p className="muted-text">Записи остаются на устройстве при любой ошибке. ПК-агент доставляет их в Obsidian после запуска.</p><button className="primary full" disabled={syncing} onClick={()=>report(syncNow(db,fetch,true))}><RefreshCw size={16} className={syncing?'spinning':''}/>{syncing?'Синхронизация…':'Синхронизировать сейчас'}</button></Modal>}
-    {showVoice&&<Modal title="Голосовое сообщение" onClose={()=>setShowVoice(false)}><VoiceRecorder onSave={saveVoice} onSaved={()=>setShowVoice(false)}/></Modal>}
+    {showVoice&&<VoiceRecorder onSave={saveVoice} onClose={()=>setShowVoice(false)}/>}
     {noteEditor&&<Modal title={noteEditor==='new'?'Новая заметка':'Редактировать заметку'} onClose={()=>setNoteEditor(undefined)}>
       <NoteEditor previous={noteEditor==='new'?undefined:noteEditor} onSaved={id=>{setNoteEditor(undefined);setMessage('Сохранено локально');void db.notes.get(id).then(setSelected);}}/>
     </Modal>}
@@ -274,11 +275,6 @@ function Tabs({value,onChange,items}:{value:string;onChange:(s:string)=>void;ite
 function noteDisplayTitle(note:Note) { return note.text.split('\n').find(t=>t.trim())?.replace(/^#{1,6}\s+/, '') || 'Без названия'; }
 function NoteRow({note,onOpen}:{note:Note;onOpen:()=>void}) {return <button className="note-row" onClick={onOpen}><span className="note-icon"><FileText size={19}/></span><span className="note-preview"><strong>{noteDisplayTitle(note)}</strong><span>{date(note.clientCreatedAt)}<span className="note-id"> / {shortId(note.id)}</span></span></span><span className={'note-status '+(note.status==='SYNC_ERROR'?'warning':'')}>{note.serverReceivedAt?<CheckCheck size={14}/>:<span className="small-dot"/>}{statusLabels[note.status]}</span><ChevronRight className="note-arrow" size={17}/></button>;}
 function Stat({label,value}:{label:string;value:string}) {return <div className="stat"><span>{label}</span><strong>{value}</strong></div>;}
-function Modal({title,onClose,children}:{title:string;onClose:()=>void;children:ReactNode}) {
-  const ref=useRef<HTMLDialogElement>(null);
-  useEffect(()=>{const dialog=ref.current;dialog?.showModal();return()=>dialog?.close();},[]);
-  return <dialog ref={ref} className="modal" onCancel={onClose} onClick={e=>{if(e.target===ref.current)onClose();}}><div className="modal-header"><h2>{title}</h2><button className="icon-button" aria-label="Закрыть" onClick={onClose}><X size={21}/></button></div>{children}</dialog>;
-}
 function ReminderForm({initial,onClose,onSave}:{initial:Partial<Reminder>;onClose:()=>void;onSave:(input:Omit<Reminder,'id'|'createdAt'|'updatedAt'|'version'> & {id?:string},files:File[])=>Promise<void>}) {
   const [title,setTitle]=useState(initial.title ?? ''); const [body,setBody]=useState(initial.body ?? '');
   const [files,setFiles]=useState<File[]>([]);

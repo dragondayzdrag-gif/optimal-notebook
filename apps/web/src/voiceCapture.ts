@@ -7,16 +7,29 @@ export async function startVoiceCapture(
   onFinish: (id: string, notice: string) => void,
   initialDraft = newVoiceDraft(),
   onWakeLock: (held: boolean) => void = () => {},
+  openingSignal?: AbortSignal,
 ): Promise<VoiceCapture> {
   if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) {
     throw new Error('Для записи нужен доступ к микрофону через HTTPS или приложение Android');
   }
   const context = new AudioContext({ sampleRate: SAMPLE_RATE });
   let stream: MediaStream | undefined;
+  const checkOpening = () => {
+    if (openingSignal?.aborted) throw new DOMException('Открытие микрофона отменено', 'AbortError');
+  };
+  const cancelOpening = () => {
+    stream?.getTracks().forEach(track => track.stop());
+    void context.close().catch(() => {});
+  };
+  openingSignal?.addEventListener('abort', cancelOpening, { once: true });
   try {
+    checkOpening();
     await context.resume();
+    checkOpening();
     stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true }, video: false });
+    checkOpening(); // Permission may arrive after an explicit cancellation.
     await context.audioWorklet.addModule('/voice/pcm-capture.js');
+    checkOpening();
     if (context.sampleRate !== SAMPLE_RATE) throw new Error('Устройство не поддерживает запись с частотой 16 кГц');
     const tracks = stream.getTracks();
     const source = context.createMediaStreamSource(stream);
@@ -111,5 +124,7 @@ export async function startVoiceCapture(
     await context.close().catch(() => {});
     if (error instanceof DOMException && error.name === 'NotAllowedError') throw new Error('Разрешите доступ к микрофону в настройках устройства или браузера');
     throw error;
+  } finally {
+    openingSignal?.removeEventListener('abort', cancelOpening);
   }
 }

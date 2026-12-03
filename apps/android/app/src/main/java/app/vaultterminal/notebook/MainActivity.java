@@ -2,9 +2,11 @@ package app.vaultterminal.notebook;
 
 import android.content.Intent;
 import android.webkit.CookieManager;
+import android.webkit.WebView;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.WindowManager;
+import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -12,6 +14,38 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(ReminderAlarmPlugin.class);
         super.onCreate(savedInstanceState);
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            private boolean pending;
+
+            @Override
+            public void handleOnBackPressed() {
+                if (pending) return;
+                if (getBridge() == null || getBridge().getWebView() == null) {
+                    defaultBack();
+                    return;
+                }
+                pending = true;
+                WebView webView = getBridge().getWebView();
+                webView.evaluateJavascript(
+                    "(() => { const dialog = document.querySelector('dialog[data-voice-dialog][open]');" +
+                    " if (!dialog) return false;" +
+                    " dialog.dispatchEvent(new Event('cancel', {cancelable:true})); return true; })()",
+                    handled -> {
+                        pending = false;
+                        if (isFinishing() || isDestroyed() || getBridge() == null || getBridge().getWebView() != webView) return;
+                        String url = webView.getUrl();
+                        boolean emptyDocument = url == null || "about:blank".equals(url);
+                        if ("false".equals(handled) || emptyDocument) defaultBack();
+                    }
+                );
+            }
+
+            private void defaultBack() {
+                setEnabled(false);
+                try { getOnBackPressedDispatcher().onBackPressed(); }
+                finally { setEnabled(true); }
+            }
+        });
         applyReminderWindow(getIntent());
     }
 

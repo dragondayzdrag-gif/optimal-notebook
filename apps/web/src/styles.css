@@ -36,6 +36,7 @@
 @media(max-width:520px){.capture-modes{gap:8px}.capture-modes button{flex:1 1 145px}.capture-actions{flex-wrap:wrap;gap:10px}.capture-actions>button{flex:1 1 145px}.editor-buttons>button{flex:1 1 150px}}
 
 .voice-controls{display:flex;gap:12px;flex-wrap:wrap}.voice-controls button{min-height:44px}
+.voice-confirm{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}.voice-confirm h3{margin:0}.voice-confirm .voice-controls{align-items:stretch}
 .voice-controls .voice-button{background:var(--accent);color:var(--accent-ink);border-color:transparent}
 .voice-controls .is-recording{background:var(--danger);color:#18202a}.voice-recorder p{font-size:13px;margin:12px 0}
 .note-history{margin:2px 0 16px}.note-history summary{cursor:pointer;color:var(--accent);padding:5px 0}.note-history details{padding-left:12px}
