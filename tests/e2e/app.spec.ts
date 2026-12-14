@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 async function ready(page:Page) {
-  await page.goto('/');await expect(page.getByRole('heading',{name:'Освободите голову.'})).toBeVisible();
+  await page.goto('/');await expect(page.getByRole('heading',{name:'Быстрая запись'})).toBeVisible();
   await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
   await page.waitForFunction(()=>navigator.serviceWorker.controller!==null);
 }
@@ -32,7 +32,7 @@ test('PWA captures ten notes offline, restarts the browser and syncs all origina
     await context.close();
     context=await chromium.launchPersistentContext(profile,options);await context.setOffline(true);
     page=context.pages()[0];await page.goto('http://localhost:8799/');
-    await expect(page.getByRole('heading',{name:'Освободите голову.'})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Быстрая запись'})).toBeVisible();
     await page.getByRole('button',{name:'Все записи',exact:true}).click();
     await expect(page.locator('.note-row').filter({hasText:prefix})).toHaveCount(10);
     await context.setOffline(false);

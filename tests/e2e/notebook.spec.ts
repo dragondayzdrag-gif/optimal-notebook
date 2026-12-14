@@ -5,7 +5,7 @@ import { APP_VERSION, PROTOCOL_VERSION } from '../../packages/shared/src/index';
 
 async function openNotebook(page: Page) {
   await page.goto('/');
-  await expect(page.getByRole('heading', {name: 'Освободите голову.'})).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'Быстрая запись'})).toBeVisible();
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
 }
 
@@ -62,7 +62,7 @@ test('desktop saves an offline idea and note separately, retains both RAW versio
   await modal.getByRole('button', {name: 'Закрыть', exact: true}).click();
   await page.reload();
   await page.getByRole('navigation', {name: 'Основная навигация'}).getByRole('button', {name: 'Заметки', exact: true}).click();
-  await expect(page.getByRole('heading', {name: 'Заметки.'})).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'Заметки'})).toBeVisible();
   await expect(page.locator('.note-row').filter({hasText: title})).toHaveCount(1);
   await expect(page.locator('.note-row').filter({hasText: idea})).toHaveCount(0);
   await page.locator('.note-row').filter({hasText: title}).click();

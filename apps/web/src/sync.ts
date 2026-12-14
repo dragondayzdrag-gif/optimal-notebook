@@ -7,9 +7,9 @@ export class ApiError extends Error {
   constructor(message:string,public status:number,public current?:unknown) { super(message); }
 }
 export const retryDelay=(attempt:number,random=Math.random)=>Math.min([1000,2000,5000,10000,30000,60000][attempt-1] ?? 300000,300000)*(0.8+random()*0.4);
-export async function api<T>(path:string,init:RequestInit={},database=db,fetcher:typeof fetch=fetch):Promise<T> {
+export async function api<T>(path:string,{serverUrl,...init}:RequestInit & {serverUrl?:string}={},database=db,fetcher:typeof fetch=fetch):Promise<T> {
   const settings=await getSettings(database);
-  const response=await fetcher(settings.serverUrl+path,{...init,credentials:'include',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json','X-Protocol-Version':PROTOCOL_VERSION,'X-App-Version':APP_VERSION,'X-Device-Id':settings.deviceId,...init.headers}});
+  const response=await fetcher((serverUrl??settings.serverUrl)+path,{...init,credentials:'include',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json','X-Protocol-Version':PROTOCOL_VERSION,'X-App-Version':APP_VERSION,'X-Device-Id':settings.deviceId,...init.headers}});
   const body=await response.json().catch(()=>({error:'Сервер вернул некорректный ответ'}));
   if (!response.ok) throw new ApiError(body.error ?? `HTTP ${response.status}`,response.status,body.current);
   return body as T;

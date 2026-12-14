@@ -27,7 +27,7 @@ public class MainActivity extends BridgeActivity {
                 pending = true;
                 WebView webView = getBridge().getWebView();
                 webView.evaluateJavascript(
-                    "(() => { const dialog = document.querySelector('dialog[data-voice-dialog][open]');" +
+                    "(() => { const dialog = document.querySelector('dialog[open]');" +
                     " if (!dialog) return false;" +
                     " dialog.dispatchEvent(new Event('cancel', {cancelable:true})); return true; })()",
                     handled -> {

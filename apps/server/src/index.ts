@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import { SqliteStore } from '../../../packages/db/src/store';
 import { createApp } from './app';
 
-if (existsSync('.env')) loadEnvFile('.env');
+if (process.env.VT_LOCAL_LAUNCH !== '1' && existsSync('.env')) loadEnvFile('.env');
 export function startServer() {
   const authRequired=process.env.AUTH_REQUIRED === 'true';
   const host=process.env.HOST ?? '127.0.0.1';

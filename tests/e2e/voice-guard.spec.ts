@@ -73,7 +73,7 @@ async function draftMs(page: Page) {
 
 async function openRecorder(page: Page, context: BrowserContext) {
   await page.goto('/');
-  await expect(page.getByRole('heading', {name: 'Освободите голову.'})).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'Быстрая запись'})).toBeVisible();
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
   await context.setOffline(true);
   await page.getByRole('button', {name: 'Записать голосовое'}).click();
@@ -99,7 +99,7 @@ async function backdropTap(page: Page, dialog: Locator, touch: boolean) {
 
 async function androidBackBridge(page: Page) {
   return page.evaluate(() => {
-    const dialog = document.querySelector('dialog[data-voice-dialog][open]');
+    const dialog = document.querySelector('dialog[open]');
     if (!dialog) return false;
     dialog.dispatchEvent(new Event('cancel', {cancelable: true}));
     return true;
@@ -163,6 +163,13 @@ test('mobile taps and Back preserve recording bytes until one explicit save', as
     await expect(question).toHaveCount(0);
     await expect(stop).toBeEnabled();
     await page.screenshot({path: testInfo.outputPath('mobile-recording-after-backdrop.png')});
+    // Повторные Escape после касания не должны скрывать работающий микрофон.
+    for(let i=0;i<4;i++) {
+      await page.keyboard.press('Escape');
+      await expect(modal).toBeVisible();
+      await expect(question).toHaveCount(i%2===0?1:0);
+    }
+    await expect(stop).toBeEnabled();
     await expect.poll(() => draftMs(page), {timeout: 12_000}).toBeGreaterThanOrEqual(5120);
     expect(await savedCount(page)).toBe(0);
 
@@ -348,7 +355,12 @@ test('desktop mic permission pending, denial and dismissal keep their own confir
     expect(await savedCount(page)).toBe(0);
     await page.getByRole('button', {name: 'Написать заметку'}).click();
     await expect(page.getByRole('heading', {name: 'Новая заметка'})).toBeVisible();
-    expect(await androidBackBridge(page)).toBe(false);
+    await page.getByLabel('Текст заметки').fill('Незавершённая запись');
+    expect(await androidBackBridge(page)).toBe(true);
+    await expect(page.getByRole('heading', {name:'Закрыть без сохранения?'})).toBeVisible();
+    expect(await androidBackBridge(page)).toBe(true);
+    await expect(page.getByLabel('Текст заметки')).toHaveValue('Незавершённая запись');
+    await page.getByLabel('Текст заметки').clear();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
   } finally { await browser.close(); }
