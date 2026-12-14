@@ -201,6 +201,35 @@ mark { color:var(--fg); background:color-mix(in srgb,var(--accent) 25%,var(--pan
 .search-box:focus-within { border-color:var(--accent) }
 .search-caption,.muted-text { color:var(--muted); font-size:.91rem; margin-block:12px 16px; line-height:1.6 }
 .browser-summary { color:var(--muted); font-size:.88rem; margin:16px 0 12px }
+.history-tools { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 12px; margin-block:12px 4px }
+.history-tools+.browser-summary { margin-top:5px }
+.history-tools .text-button { font-size:.92rem; min-height:44px }
+.history-filter { display:flex; position:relative; align-items:center; max-width:100%; color:var(--accent) }
+.history-filter svg { position:absolute; left:13px; pointer-events:none }
+.history-filter svg:last-child { left:auto; right:12px }
+.history-filter select,.history-versions select {
+  min-height:44px; font-size:.95rem; padding:8px 12px; cursor:pointer; border:1px solid var(--line);
+  border-radius:11px; background:var(--input); color:var(--fg); max-width:100%;
+}
+.history-filter select { appearance:none; padding-inline:40px 36px; font-weight:550; background:var(--panel) }
+.history-filter select:hover,.history-versions select:hover { border-color:var(--accent) }
+.history-warning { color:var(--danger); margin:8px 0; font-size:.92rem }
+.history-count { padding:4px 9px; font-size:.8rem; color:var(--accent); background:var(--soft); border-radius:7px; white-space:nowrap; grid-column:2; justify-self:start }
+.history-versions { display:grid; gap:6px; margin-top:18px; font-size:.9rem; color:var(--muted) }
+.history-title { margin:20px 0 6px; line-height:1.35; overflow-wrap:anywhere }
+.history-path,.history-readonly,.history-due { color:var(--muted); font-size:.9rem; line-height:1.55 }
+.history-readonly { display:flex; align-items:center; gap:8px; margin-top:15px }
+.history-readonly svg { color:var(--accent); flex-shrink:0 }
+.old-reminders { margin:0 0 18px; border-block:1px solid var(--line); padding-block:5px }
+.old-reminders summary { cursor:pointer; color:var(--accent); padding-block:12px; font-weight:550 }
+.old-reminders[open] { padding-bottom:18px }
+@media(max-width:430px) {
+  .history-filter { flex:1; min-width:155px }
+  .history-filter select { width:100%; padding-inline:12px 28px }
+  .history-filter svg:first-child { display:none }
+  .history-filter svg:last-child { right:8px }
+  .history-tools .text-button { font-size:.85rem; gap:5px }
+}
 .vault-results { margin-block:24px }
 .vault-results h2 { margin-bottom:14px }
 

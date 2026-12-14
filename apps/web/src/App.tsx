@@ -13,7 +13,10 @@ import { prepareFiles, type StoredAttachment } from './fileData';
 import { getFileBlob } from './fileSync';
 import { currentNotes, noteIdentity, splitNoteText } from './notebook';
 import { VoiceRecorder, type VoiceRecording } from './VoiceRecorder';
-import { date, Empty, NoteBrowser, NoteList, noteDisplayTitle, Tabs } from './NoteList';
+import { date, Empty, NoteBrowser, NoteList, noteDisplayTitle, PreviousReminders, Tabs } from './NoteList';
+import { browseRows, relatedVersions, type HistoryRow } from './history';
+import { useHistory } from './useHistory';
+import { HistoryDialog } from './HistoryView';
 import { Modal } from './Modal';
 
 type Page='notebook'|'capture'|'inbox'|'ask'|'reminders'|'settings';
@@ -39,7 +42,9 @@ export default function App() {
   const [speechStatus,setSpeechStatus]=useState('');
   const transcribing=useRef(false);
 
-  const [message,setMessage]=useState(''); const [error,setError]=useState('');
+  const [message,setMessage]=useState(''); const [error,setError]=useState(
+    location.hash==='#history-error'?'Не удалось подключить AutoLive Notes. Проверьте запуск старого блокнота и перезапустите локальный сервер Vault Terminal.':''
+  );
   const [online,setOnline]=useState(navigator.onLine); const [mobileNav,setMobileNav]=useState(false);
   const [syncPanel,setSyncPanel]=useState(false); const [selected,setSelected]=useState<Note>();
   const [reminderEditor,setReminderEditor]=useState<Partial<Reminder>>();
@@ -60,6 +65,10 @@ export default function App() {
   const syncError=meta.find(m=>m.key==='syncError')?.value as string|undefined;
   const syncing=Number(meta.find(m=>m.key==='syncing')?.value ?? 0)>clock-60000;
   const activeNotes=useMemo(()=>notes.filter(n=>!n.archived),[notes]);
+  const feed=useHistory();
+  const [historyRow,setHistoryRow]=useState<HistoryRow>();
+  const linked=selected && relatedVersions(feed.notes,selected.id);
+  const allRows=useMemo(()=>browseRows(activeNotes,feed.notes,'all','all',''),[activeNotes,feed.notes]);
   const pendingCount=queue.length+pendingFiles.length;
   const syncFailed=!!syncError||queue.some(q=>q.error)||pendingFiles.some(f=>f.lastError);
   const due=reminders.filter(r=>['PENDING','SNOOZED','FIRED'].includes(r.status) && new Date(r.remindAt).getTime()<=clock);
@@ -235,7 +244,7 @@ export default function App() {
   });
 
   const navigationMenu = <nav aria-label="Основная навигация">{navigation.map(item=>{
-    const count=item.id==='inbox'?activeNotes.length:item.id==='reminders'?due.length:0;
+    const count=item.id==='inbox'?allRows.length:item.id==='reminders'?due.length:0;
     return <button key={item.id} className="nav-item" onClick={()=>openPage(item.id)}
       aria-current={page===item.id?'page':undefined}>
       <item.icon size={19}/><span>{item.label}</span>
@@ -253,7 +262,7 @@ export default function App() {
   const SyncIcon=!online?WifiOff:syncFailed?CloudOff:pendingCount||!lastSync?Cloud:CheckCheck;
   const syncLabel=!online?'Офлайн':syncFailed?'Ошибка синхронизации':pendingCount?
     `В очереди · ${pendingCount}`:lastSync?'Синхронизировано':'Нет синхронизации';
-  const recent = activeNotes.slice(0,4);
+  const recent = allRows.slice(0,4);
   const remaining = MAX_TEXT-(title.trim()?title.trim().length+4:0)-text.length;
 
   return <div className="app-shell">
@@ -321,14 +330,14 @@ export default function App() {
               <h2>Последние записи</h2>
               <button className="text-button" onClick={()=>{setInboxFilter('all');openPage('inbox');}}>Все записи<ArrowRight size={16}/></button>
             </div>
-            {recent.length ? <NoteList notes={recent} onOpen={setSelected}/> :
+            {recent.length ? <NoteList notes={recent} onOpen={setSelected} onHistory={setHistoryRow}/> :
               <Empty icon={<FileText size={26}/>} title="Здесь появятся ваши записи" text="Можно писать без интернета. Записи сохраняются на устройстве."/>}
           </section>
         </>}
         {page==='notebook'&&<>
-          <PageHeading title="Заметки" description="Тексты и расшифровки с историей изменений."/>
+          <PageHeading title="Заметки" description={feed.enabled?'Здесь собраны записи с устройства, из старого блокнота и от агента.':'Тексты и расшифровки с историей изменений.'}/>
           <div className="create-actions">{createActions}</div>
-          <NoteBrowser scope={page} notes={list} onOpen={setSelected}
+          <NoteBrowser scope={page} notes={list} onOpen={setSelected} feed={feed} onHistory={setHistoryRow}
             empty={<Empty icon={<NotebookPen size={28}/>} title="Заметок пока нет" text="Создайте текстовую или голосовую заметку. Быстрые идеи хранятся во «Входящих»."/>}/>
         </>}
         {page==='inbox'&&<>
@@ -337,16 +346,18 @@ export default function App() {
             <Tabs value={inboxFilter} onChange={setInboxFilter} items={[['all','Все'],['pending','В очереди'],['synced','На сервере'],['archive','Архив']]}/>
             <button className="secondary" onClick={()=>report(download())}><ArrowDownToLine size={16}/>Экспорт RAW</button>
           </div>
-          <NoteBrowser scope={page} notes={list} filter={inboxFilter} onOpen={setSelected}
+          <NoteBrowser scope={page} notes={list} filter={inboxFilter} onOpen={setSelected} feed={feed} onHistory={setHistoryRow}
             empty={<Empty icon={<Inbox size={28}/>} title={inboxFilter==='pending'?'Очередь заметок пуста':'Записей пока нет'}
               text={inboxFilter==='archive'?'Архивные записи можно вернуть во входящие.':'Здесь появятся записи, подходящие под выбранный фильтр.'}/>}/>
         </>}
         {page==='ask'&&<>
           <PageHeading title="Поиск"/>
-          <NoteBrowser scope={page} notes={list} searchRef={searchRef} onOpen={setSelected}
+          <NoteBrowser scope={page} notes={list} searchRef={searchRef} onOpen={setSelected} feed={feed} onHistory={setHistoryRow}
             empty={<Empty icon={<Search size={28}/>} title="На устройстве пока нет записей" text="Введите фразу, чтобы найти её в копии Obsidian."/>}/>
         </>}
-        {page==='reminders'&&<><PageHeading title="Напоминания"/>{isNativeAndroid()&&<NativeReminderInfo access={nativeReminderAccess} onEnable={()=>report(enableSystemReminders())}/>}<div className="toolbar reminder-toolbar"><Tabs value={reminderFilter} onChange={setReminderFilter} items={[['upcoming','Предстоящие'],['today','Сегодня'],['overdue','Просроченные'],['done','Готово']]}/><button className="primary" onClick={()=>setReminderEditor({})}><Plus size={17}/>Напоминание</button></div><div className="reminder-list">{filteredReminders.map(r=><article className="reminder-card" key={r.id}><button className={'done-toggle '+(r.status==='DONE'?'checked':'')} aria-label={'Отметить выполненным: '+r.title} disabled={r.status==='DONE'} onClick={()=>report(updateReminder(r,{status:'DONE'}))}>{r.status==='DONE'&&<Check size={15}/>}</button><div className="reminder-body"><h3>{r.title}</h3><p className={new Date(r.remindAt).getTime()<clock&&r.status!=='DONE'?'overdue':''}>{date(r.remindAt)} · {r.timezone}</p>{r.body&&<p>{r.body}</p>}</div><div className="reminder-actions">{r.status!=='DONE'&&<select aria-label={'Отложить: '+r.title} value="" onChange={e=>{if(e.target.value==='custom')setReminderEditor(r);else report(updateReminder(r,{status:'SNOOZED',remindAt:new Date(Date.now()+Number(e.target.value)*60000).toISOString()}));}}><option value="" disabled>Отложить</option><option value="10">На 10 минут</option><option value="60">На час</option><option value="1440">На сутки</option><option value="custom">Выбрать время</option></select>}<button className="text-button" onClick={()=>setReminderEditor(r)}>Изменить</button><button className="icon-button" aria-label={'Удалить напоминание: '+r.title} onClick={()=>report(updateReminder(r,{status:'CANCELLED'}))}><X size={16}/></button></div></article>)}</div>{!filteredReminders.length&&<Empty icon={<Bell size={28}/>} title="Напоминаний пока нет" text="Создайте напоминание здесь или добавьте его из заметки."/>}<div className="info-line"><CircleHelp size={17}/><span>{isNativeAndroid()?'Системные напоминания работают при закрытом Vault Terminal. Без доступа «Будильники и напоминания» Android может сдвинуть время.':'В браузере уведомления работают, пока блокнот открыт. Пропущенные напоминания появятся при следующем входе.'}</span></div></>}
+        {page==='reminders'&&<><PageHeading title="Напоминания"/>{isNativeAndroid()&&<NativeReminderInfo access={nativeReminderAccess} onEnable={()=>report(enableSystemReminders())}/>}<div className="toolbar reminder-toolbar"><Tabs value={reminderFilter} onChange={setReminderFilter} items={[['upcoming','Предстоящие'],['today','Сегодня'],['overdue','Просроченные'],['done','Готово']]}/><button className="primary" onClick={()=>setReminderEditor({})}><Plus size={17}/>Напоминание</button></div>
+          <PreviousReminders feed={feed} onHistory={setHistoryRow}/>
+          <div className="reminder-list">{filteredReminders.map(r=><article className="reminder-card" key={r.id}><button className={'done-toggle '+(r.status==='DONE'?'checked':'')} aria-label={'Отметить выполненным: '+r.title} disabled={r.status==='DONE'} onClick={()=>report(updateReminder(r,{status:'DONE'}))}>{r.status==='DONE'&&<Check size={15}/>}</button><div className="reminder-body"><h3>{r.title}</h3><p className={new Date(r.remindAt).getTime()<clock&&r.status!=='DONE'?'overdue':''}>{date(r.remindAt)} · {r.timezone}</p>{r.body&&<p>{r.body}</p>}</div><div className="reminder-actions">{r.status!=='DONE'&&<select aria-label={'Отложить: '+r.title} value="" onChange={e=>{if(e.target.value==='custom')setReminderEditor(r);else report(updateReminder(r,{status:'SNOOZED',remindAt:new Date(Date.now()+Number(e.target.value)*60000).toISOString()}));}}><option value="" disabled>Отложить</option><option value="10">На 10 минут</option><option value="60">На час</option><option value="1440">На сутки</option><option value="custom">Выбрать время</option></select>}<button className="text-button" onClick={()=>setReminderEditor(r)}>Изменить</button><button className="icon-button" aria-label={'Удалить напоминание: '+r.title} onClick={()=>report(updateReminder(r,{status:'CANCELLED'}))}><X size={16}/></button></div></article>)}</div>{!filteredReminders.length&&<Empty icon={<Bell size={28}/>} title="Напоминаний пока нет" text="Создайте напоминание здесь или добавьте его из заметки."/>}<div className="info-line"><CircleHelp size={17}/><span>{isNativeAndroid()?'Системные напоминания работают при закрытом Vault Terminal. Без доступа «Будильники и напоминания» Android может сдвинуть время.':'В браузере уведомления работают, пока блокнот открыт. Пропущенные напоминания появятся при следующем входе.'}</span></div></>}
         {page==='settings'&&settings&&<><PageHeading title="Настройки"/><SettingsPanel settings={settings} report={report} notify={setMessage} onExport={()=>report(download())} nativeReminderAccess={nativeReminderAccess} onEnableNativeReminders={()=>report(enableSystemReminders())}/></>}
       </main>
       <footer>Vault Terminal · v{APP_VERSION}</footer>
@@ -362,9 +373,11 @@ export default function App() {
     {showVoice&&<VoiceRecorder onSave={saveVoice} onClose={()=>setShowVoice(false)}/>}
     {noteEditor&&<NoteEditor title={noteEditor==='new'?'Новая заметка':'Редактировать заметку'}
       onClose={()=>setNoteEditor(undefined)} previous={noteEditor==='new'?undefined:noteEditor} onSaved={id=>{setNoteEditor(undefined);setMessage('Сохранено локально');void db.notes.get(id).then(setSelected);}}/>}
+    {historyRow&&<HistoryDialog row={historyRow} onClose={()=>setHistoryRow(undefined)}/>}
     {selected&&<Modal title={noteIdentity(selected).kind==='note'?'Заметка':'Идея'} onClose={()=>setSelected(undefined)}>
       <div className="note-detail-meta"><span>{date(selected.clientCreatedAt)}</span><span>{statusLabels[originals.find(n=>n.id===selected.id)?.status??selected.status]}</span></div>
       <pre className="raw-text">{selected.text}</pre>
+      {linked&&<button className="text-button" onClick={()=>{setSelected(undefined);setHistoryRow({group:linked,match:linked.versions[0]});}}>Другие версии в источниках · {linked.versions.length}</button>}
       {noteIdentity(selected).kind==='note'&&originals.some(n=>n.id!==selected.id&&noteIdentity(n).rootId===noteIdentity(selected).rootId)&&<details className="note-history">
         <summary>История версий</summary>
         {originals.filter(n=>noteIdentity(n).rootId===noteIdentity(selected).rootId&&n.id!==selected.id).map(n=><details key={n.id}><summary>{date(n.clientCreatedAt)} · {shortId(n.id)}</summary><pre className="raw-text">{n.text}</pre></details>)}

@@ -4,8 +4,10 @@ import { loadEnvFile } from 'node:process';
 import { existsSync } from 'node:fs';
 import { SqliteStore } from '../../../packages/db/src/store';
 import { createApp } from './app';
+import { localHistoryRoutes } from './localHistory';
 
-if (process.env.VT_LOCAL_LAUNCH !== '1' && existsSync('.env')) loadEnvFile('.env');
+const localLaunch = process.env.VT_LOCAL_LAUNCH === '1';
+if (!localLaunch && existsSync('.env')) loadEnvFile('.env');
 export function startServer() {
   const authRequired=process.env.AUTH_REQUIRED === 'true';
   const host=process.env.HOST ?? '127.0.0.1';
@@ -26,7 +28,10 @@ export function startServer() {
   app.use('*',serveStatic({root:'./dist/web'}));
   app.get('/api/*',c=>c.json({error:'Маршрут не найден'},404));
   app.get('*',serveStatic({path:'./dist/web/index.html'}));
-  const server=serve({fetch:app.fetch,hostname:host,port:Number(process.env.PORT ?? 8787)},info=>console.log(`Vault Terminal API: http://${host}:${info.port}`));
+  // Локальные снимки изолированы от общих правил CORS и статических файлов.
+  const history=localLaunch ? localHistoryRoutes(process.env) : undefined;
+  const handler=history?.mount('/',app.fetch,{replaceRequest:false}) ?? app;
+  const server=serve({fetch:handler.fetch,hostname:host,port:Number(process.env.PORT ?? 8787)},info=>console.log(`Vault Terminal API: http://${host}:${info.port}`));
   const close=()=>server.close(()=>store.close());
   process.once('SIGINT',close); process.once('SIGTERM',close);
   return {server,store};

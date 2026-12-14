@@ -6,6 +6,9 @@
 |---|---|
 | GET / и # | Интерфейс и возврат к записи мысли |
 | GET /#reminders | Переход из уведомления к напоминаниям |
+| GET /#history-error | Предупреждение при невозможности подключить старый блокнот |
+| GET /api/local-history/library, /api/local-history/local, /api/local-history/notebook | Только Windows с включённым локальным подключением. Чтение снимков на 127.0.0.1:5189 с заголовком X-VT-History со значением 1. Проверка HEAD не выдаёт записи |
+| GET http://127.0.0.1:4388/api/library, /api/local, /api/notebook | Только серверное чтение из AutoLive Notes с заголовком X-AutoLive со значением 1 |
 | obsidian://open | Открытие файла при настроенном локальном хранилище |
 | GET /api/health | Состояние, версия протокола и поддержка копий, без входа |
 | POST /api/v1/session | Вход клиента по токену |
