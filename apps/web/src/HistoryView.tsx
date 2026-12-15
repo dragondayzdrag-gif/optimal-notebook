@@ -3,6 +3,7 @@ import { BookOpen, Check, ChevronDown, RefreshCw } from 'lucide-react';
 import { type Group, type HistoryRow, type Version, sourceNames, sources } from './history';
 import { type HistoryFeed } from './useHistory';
 import { Modal } from './Modal';
+import { NoteFolder } from './FolderControls';
 
 const kinds:Record<string,string>={note:'Заметка',daily:'Дневник',reply:'Сохранённый ответ',task:'Задача',idea:'Идея',reminder:'Напоминание'};
 const states:Record<string,string>={PENDING:'Запланировано',FIRED:'Наступил срок',SNOOZED:'Отложено',DONE:'Выполнено',CANCELLED:'Отменено'};
@@ -59,6 +60,7 @@ export function HistoryDialog({row,onClose}:{row:HistoryRow;onClose:()=>void}) {
       </select>
     </label>}
     <h3 className="history-title">{title}</h3>
+    {selected.kind!=='reminder' && <NoteFolder row={row}/>}
     {selected.path && <p className="history-path">{selected.path}</p>}
     {selected.day && <p>День записи · {selected.day}</p>}
     {selected.kind==='reminder' && <ReminderState group={group}/>}

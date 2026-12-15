@@ -91,6 +91,9 @@ export async function exportData(database=db) {
     format:'vault-terminal-raw-v1',appVersion:APP_VERSION,exportedAt:new Date().toISOString(),
     notes:await database.notes.toArray(),reminders:await database.reminders.toArray(),queue:await database.queue.toArray(),
     recovery:await database.meta.filter(m=>m.key.startsWith('conflict:')).toArray(),
+    folders:(await database.meta.get('folders:v1'))?.value,
+    dayPlans:(await database.meta.where('key').startsWith('plan:v1:').toArray())
+      .map(({key,value})=>({day:key.slice('plan:v1:'.length),tasks:value})),
     files:await Promise.all((await database.attachments.toArray()).map(async file=>({file,blob:(await database.fileBlobs.get(file.id))?.blob}))),
   }));
   const {files,...base}=snapshot;

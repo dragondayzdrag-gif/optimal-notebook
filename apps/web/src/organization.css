@@ -1,0 +1,71 @@
+/* Папки и выбор нескольких записей */
+.folder-tools,.folder-selection,.folder-edit,.folder-link,.folder-options button,.day-picker,.day-summary,.day-task,.day-task label {
+  display:flex; align-items:center;
+}
+.folder-tools,.folder-selection { flex-wrap:wrap; gap:6px 16px; margin-top:12px }
+.folder-tools .history-filter { flex:1 1 190px; max-width:360px; min-width:0 }
+.folder-tools .history-filter select { width:100%; min-width:0; text-overflow:ellipsis }
+.folder-tools .text-button { font-size:.9rem; gap:7px }
+.folder-selection { flex-basis:100%; border-block:1px solid var(--line); padding-block:8px; color:var(--muted) }
+.folder-selection .primary { margin-left:auto }
+.selectable-note { display:grid; align-items:center; grid-template-columns:44px minmax(0,1fr) }
+.selectable-note+.selectable-note { border-top:1px solid var(--line) }
+.selectable-note input { cursor:pointer; margin:auto }
+.selectable-note .note-row { min-width:0; padding-left:6px; border:0 }
+.selectable-note:has(:checked) { background:var(--soft) }
+.selectable-note:first-child { border-start-start-radius:var(--radius); border-start-end-radius:var(--radius) }
+.selectable-note:last-child { border-end-start-radius:var(--radius); border-end-end-radius:var(--radius) }
+.folder-tag { color:var(--accent); overflow-wrap:anywhere; font-weight:550 }
+.folder-tag::before { content:' / '; color:var(--dim); margin-inline:4px }
+.folder-link { gap:8px; min-height:44px; margin-block:5px; max-width:100%; text-align:left; color:var(--accent); font-size:.93rem }
+.folder-link span:first-of-type,.confirm-folder,.folder-options span,.task-delete { overflow-wrap:anywhere }
+.folder-link span:last-child { flex-shrink:0; font-size:.88rem; padding:4px 10px; background:var(--soft); border-radius:8px }
+.folder-link:hover span:last-child { text-decoration:underline }
+.folder-options { display:grid; margin:9px 0; gap:3px; border-top:1px solid var(--line); padding-top:8px }
+.folder-options button { gap:12px; min-height:44px; padding:9px 10px; border-radius:10px; text-align:left }
+.folder-options button svg { color:var(--accent) }
+.folder-options button:hover { background:var(--hover) }
+.folder-hint { color:var(--muted); font-size:.87rem; margin-top:14px }
+.toast.folder-failure { pointer-events:auto; flex-wrap:wrap; z-index:6 }
+button.today:hover { color:var(--accent) }
+
+/* Календарь и список дел */
+.day-picker { gap:3px; max-width:100% }
+.day-picker input { padding:9px 12px; min-height:44px; min-width:0; font-variant-numeric:tabular-nums }
+.day-summary { justify-content:space-between; gap:8px; flex-wrap:wrap; margin-top:20px; font-size:.92rem; color:var(--muted) }
+.day-plan progress { appearance:none; width:100%; height:5px; margin:14px 0 22px; background:var(--line); color:var(--highlight); border:none; display:block; border-radius:8px; overflow:hidden }
+.day-plan progress::-webkit-progress-bar { background:var(--line) }
+.day-plan progress::-webkit-progress-value { background:linear-gradient(90deg,var(--accent),var(--highlight)); border-radius:8px }
+.day-entry { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:10px; margin-bottom:18px }
+.day-entry input { min-width:0; background:var(--panel) }
+.day-entry .primary:disabled { background:var(--soft); color:var(--muted); opacity:1 }
+.day-tasks { list-style:none; margin:0; padding:0; background:var(--panel); border:1px solid var(--line); border-radius:var(--radius) }
+.day-task { padding:9px 13px 9px 19px; gap:2px }
+.day-task+.day-task { border-top:1px solid var(--line) }
+.day-task label { flex:1; min-height:44px; gap:14px; cursor:pointer; min-width:0; overflow-wrap:anywhere }
+.day-task label input { flex:none; margin:0; cursor:pointer }
+.day-task label>span { min-width:0 }
+.day-task label input:checked+span { color:var(--muted) }
+.day-task label input:checked+span>span { text-decoration:line-through }
+.day-task time { display:inline-block; margin-right:12px; padding:2px 6px; font-size:.86rem; background:var(--soft); color:var(--accent); font-variant-numeric:tabular-nums; border-radius:6px }
+@media(max-width:680px) {
+  .folder-tools { gap:3px 8px; justify-content:space-between }
+  .folder-tools .history-filter { flex:1 1 100%; max-width:none }
+  .folder-tools .text-button { font-size:.86rem; gap:5px }
+  .folder-selection { gap:5px 12px; margin-top:0; justify-content:space-between }
+  .day-plan .page-heading { gap:12px }
+  .day-picker { width:100% }
+  .day-picker input { text-align:center; font-size:max(1rem,16px) }
+  .day-entry { grid-template-columns:minmax(0,1fr) auto; gap:8px }
+  .day-entry input:first-child { grid-column:1/-1; font-size:max(1rem,16px) }
+  .day-entry input[type=time] { padding-inline:8px }
+  .day-summary { margin-top:12px }
+  .day-summary span { font-size:.84rem }
+  .day-task { padding:8px 4px 8px 12px }
+  .day-task label { gap:10px }
+  .day-task time { display:table; margin:0 0 5px }
+}
+@media(max-width:480px) {
+  .folder-selection .primary { width:100% }
+  .day-plan .tabs button { padding-inline:8px }
+}

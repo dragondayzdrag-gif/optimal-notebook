@@ -6,6 +6,8 @@ import { api } from './sync';
 import { browseRows, fold, type HistoryRow, type Row } from './history';
 import { historyDate, historyLabel, HistoryTools } from './HistoryView';
 import type { HistoryFeed } from './useHistory';
+import { useFolderFilter, useFolders, type Selection } from './FolderControls';
+import { folderKey } from './folders';
 
 const stamp = new Intl.DateTimeFormat('ru-RU', {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'});
 export function date(value: string) {
@@ -38,7 +40,7 @@ function excerpt(text: string, needle: string, maxLength: number) {
 }
 
 type ListProps = { notes: Note[]; onOpen:(note:Note)=>void };
-const NoteRow = memo(function NoteRow({note,needle,onOpen}:{note:Note;needle:string;onOpen:ListProps['onOpen']}) {
+const NoteRow = memo(function NoteRow({note,needle,onOpen,folder}:{note:Note;needle:string;onOpen:ListProps['onOpen'];folder?:string}) {
   const isIdea = noteIdentity(note).kind === 'idea';
   const Icon = isIdea ? Lightbulb : FileText;
   const {title,body} = splitNoteText(note.text);
@@ -52,7 +54,7 @@ const NoteRow = memo(function NoteRow({note,needle,onOpen}:{note:Note;needle:str
     <span className="note-preview">
       <strong>{excerpt(headline,needle,120)}</strong>
       {preview && <span className="snippet">{excerpt(preview,needle,170)}</span>}
-      <span className="note-meta">{isIdea?'Идея':'Заметка'} · {date(note.clientCreatedAt)}</span>
+      <span className="note-meta">{isIdea?'Идея':'Заметка'} · {date(note.clientCreatedAt)}{folder&&<span className="folder-tag">{folder}</span>}</span>
     </span>
     <span className={'note-status '+(note.status==='SYNC_ERROR'?'warning':'')}>
       {note.serverReceivedAt?<CheckCheck size={16}/>:<span className="small-dot"/>}
@@ -62,7 +64,7 @@ const NoteRow = memo(function NoteRow({note,needle,onOpen}:{note:Note;needle:str
 });
 
 type HistoryAction = {onHistory:(row:HistoryRow)=>void};
-function SavedRow({row,needle,onHistory}:HistoryAction & {row:HistoryRow;needle:string}) {
+function SavedRow({row,needle,onHistory,folder}:HistoryAction & {row:HistoryRow;needle:string;folder?:string}) {
   const {match:v,group}=row;
   const Icon=v.kind==='reminder'?Bell:v.source==='library'?MessageSquare:BookOpen;
   const text=v.body.trimStart();
@@ -75,20 +77,31 @@ function SavedRow({row,needle,onHistory}:HistoryAction & {row:HistoryRow;needle:
     <span className="note-preview">
       <strong>{excerpt(v.title,needle,120)}</strong>
       {preview && <span className="snippet">{excerpt(preview,needle,170)}</span>}
-      <span className="note-meta">{historyLabel(v)} · {historyDate(v.kind==='reminder'?group.time:v.time)}</span>
+      <span className="note-meta">{historyLabel(v)} · {historyDate(v.kind==='reminder'?group.time:v.time)}{folder&&<span className="folder-tag">{folder}</span>}</span>
     </span>
     {group.versions.length>1 && <span className="history-count">Версий · {group.versions.length}</span>}
   </button>;
 }
 
 const batch = 50;
-export function NoteList({notes,needle='',onOpen,onHistory}:HistoryAction & {notes:Row[];needle?:string;onOpen:ListProps['onOpen']}) {
+export function NoteList({notes,needle='',onOpen,onHistory,selection}:HistoryAction & {notes:Row[];needle?:string;onOpen:ListProps['onOpen'];selection?:Selection}) {
   const [limit,setLimit] = useState(batch);
+  const {index}=useFolders();
   return <>
-    <div className="note-list">{notes.slice(0,limit).map(note=>'group' in note?
-      <SavedRow key={note.group.key} row={note} needle={needle} onHistory={onHistory}/> :
-      <NoteRow key={note.id} note={note} needle={needle} onOpen={onOpen}/>
-    )}</div>
+    <div className="note-list">{notes.slice(0,limit).map(note=>{
+      const key='group' in note?note.group.key:note.id;
+      const folder=index.nameFor(note);
+      const card='group' in note?
+        <SavedRow key={key} row={note} needle={needle} onHistory={selection?.toggle??onHistory} folder={folder}/> :
+        <NoteRow key={key} note={note} needle={needle} onOpen={selection?.toggle??onOpen} folder={folder}/>;
+      if(!selection) return card;
+      const label='group' in note?note.match.title:noteDisplayTitle(note);
+      return <div key={key} className="selectable-note">
+        <input type="checkbox" checked={selection.keys.has(folderKey(note))} aria-label={'Выбрать запись '+label.slice(0,120)}
+          onChange={()=>selection.toggle(note)}/>
+        {card}
+      </div>;
+    })}</div>
     {notes.length>limit && <button className="secondary more-notes" onClick={()=>setLimit(n=>n+batch)}>
       Показать ещё {Math.min(batch,notes.length-limit)}<ArrowDown size={16}/>
     </button>}
@@ -117,8 +130,11 @@ export function NoteBrowser({scope,notes,onOpen,empty,searchRef,filter,feed,onHi
   const [chosen,setChosen]=useState('all');
   const showHistory=feed.enabled && (!filter || filter==='all');
   const source=showHistory ? chosen : 'all';
-  const filtered = useMemo(()=>browseRows(notes,showHistory?feed.notes:[],source,kind,needle),
+  const rows = useMemo(()=>browseRows(notes,showHistory?feed.notes:[],source,kind,needle),
     [notes,showHistory,feed.notes,source,kind,needle]);
+  const scopeKey=JSON.stringify([needle,kind,filter,source]);
+  const folders=useFolderFilter(rows,scopeKey);
+  const {filtered}=folders;
 
   function change(text:string) {
     request.current++;
@@ -167,15 +183,16 @@ export function NoteBrowser({scope,notes,onOpen,empty,searchRef,filter,feed,onHi
         </article>)}</div> : <p className="search-caption">Совпадений в последней выгрузке нет.</p>}
     </section>}
     {showHistory && <HistoryTools feed={feed} source={source} onSource={setChosen}/>}
+    {folders.controls}
     <div className="browser-summary">
       {global && <Tabs value={kind} onChange={setKind} items={[['all','Все'],['idea','Идеи'],['note','Заметки']]}/>}
       <span aria-live="polite">{global&&!showHistory?'На устройстве':needle?'Найдено':'Записей'} · {filtered.length}</span>
     </div>
-    {filtered.length ? <NoteList key={JSON.stringify([needle,kind,filter,source])} notes={filtered} needle={needle} onOpen={onOpen} onHistory={onHistory}/> :
+    {filtered.length ? <NoteList key={scopeKey+folders.value} notes={filtered} needle={needle} onOpen={onOpen} onHistory={onHistory} selection={folders.selection}/> :
       showHistory && feed.loading ? <p role="status">Загружаем записи…</p> :
-      needle || kind!=='all' || source!=='all' ? <div className="no-results">
-        <Empty icon={<Search size={24}/>} title="Совпадений нет" text="Попробуйте часть слова или сбросьте фильтр."/>
-        <button className="secondary" onClick={()=>{change('');setKind('all');setChosen('all');inputRef.current?.focus();}}>Сбросить поиск</button>
+      needle || kind!=='all' || source!=='all' || folders.value ? <div className="no-results">
+        <Empty icon={<Search size={24}/>} title="Совпадений нет" text={folders.value?'Посмотрите все папки или измените фильтры.':'Попробуйте часть слова или сбросьте фильтр.'}/>
+        <button className="secondary" onClick={()=>{change('');setKind('all');setChosen('all');folders.reset();inputRef.current?.focus();}}>Сбросить поиск</button>
       </div> : empty}
   </>;
 }

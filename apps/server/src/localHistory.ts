@@ -1,11 +1,33 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
+import { open } from 'node:fs/promises';
+import { dirname, isAbsolute, join } from 'node:path';
 
 const host = '127.0.0.1:5189';
 const origin = 'http://' + host;
 const sources = ['local', 'notebook', 'library'] as const;
 type Source = typeof sources[number];
 const maxBytes = 64 * 1024 * 1024;
+const folderLayout = z.strictObject({
+  folders: z.array(z.strictObject({id:z.uuid(),name:z.string().min(1).max(80)})).max(500),
+  assignments: z.record(z.string().regex(/^[0-9a-f]{64}$/),z.uuid()),
+});
+
+// Сохранённое распределение содержит только названия папок и хеши ключей.
+// Файл фиксирован рядом с локальной БД, путь из запроса не принимается.
+async function initialFolders(database:string|undefined) {
+  if(!database || !isAbsolute(database)) return null;
+  const file=await open(join(dirname(database),'initial-folders.json'),'r').catch(error=>{
+    if(error.code==='ENOENT') return null;
+    throw error;
+  });
+  if(!file) return null;
+  try {
+    const info=await file.stat();
+    if(!info.isFile() || info.size>4*1024*1024) throw Error();
+    return folderLayout.parse(JSON.parse(await file.readFile('utf8')));
+  } finally { await file.close(); }
+}
 type Result = Uint8Array | 'tooLarge' | 'timeout' | 'unavailable';
 
 // Повреждённый снимок отклоняется целиком после первой ошибки.
@@ -84,7 +106,7 @@ export function localHistoryRoutes(env: NodeJS.ProcessEnv, read: typeof fetch = 
 
   const app = new Hono<{Bindings: {incoming?: {url?: string}}}>();
   const pending = new Map<Source, Promise<Result>>();
-  for (const source of sources) {
+  for (const source of [...sources,'folders'] as const) {
     const path = '/api/local-history/' + source;
     app.all(path, async c => {
       c.header('Cache-Control', 'no-store');
@@ -101,6 +123,12 @@ export function localHistoryRoutes(env: NodeJS.ProcessEnv, read: typeof fetch = 
         return c.json({error: 'Недопустимый запрос локальной истории.'}, 403);
       }
 
+      if(source==='folders') {
+        try {
+          const layout=await initialFolders(env.DATABASE_PATH);
+          return layout ? c.json(layout) : c.body(null,204);
+        } catch { return c.json({error:'Не удалось прочитать начальное распределение.'},500); }
+      }
       let request = pending.get(source);
       if (!request) {
         request = readSource(source, read).finally(() => pending.delete(source));

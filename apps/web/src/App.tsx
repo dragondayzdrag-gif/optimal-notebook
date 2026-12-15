@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Clipboard } from '@capacitor/clipboard';
-import { ArrowDownToLine, ArrowLeft, ArrowRight, Archive, Bell, CalendarDays, Check, CircleHelp, Cloud, CloudOff, CheckCheck, FileText, Inbox, Laptop, Lightbulb, Menu, Mic, NotebookPen, Pencil, PenLine, Plus, RefreshCw, Search, Settings2, ShieldCheck, Terminal, WifiOff, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowLeft, ArrowRight, Archive, Bell, CalendarDays, Check, CircleHelp, Cloud, CloudOff, CheckCheck, FileText, Inbox, Laptop, Lightbulb, ListChecks, Menu, Mic, NotebookPen, Pencil, PenLine, Plus, RefreshCw, Search, Settings2, ShieldCheck, Terminal, WifiOff, X } from 'lucide-react';
 import { db, exportData, getSettings, preserveReminderConflict, createEntry, reviseNote, saveReminder, type Settings } from './db';
 import { api, scheduleSync, syncNow } from './sync';
 import { exportNativeJson, isNativeAndroid } from './native';
@@ -18,12 +18,15 @@ import { browseRows, relatedVersions, type HistoryRow } from './history';
 import { useHistory } from './useHistory';
 import { HistoryDialog } from './HistoryView';
 import { Modal } from './Modal';
+import { FolderProvider, NoteFolder } from './FolderControls';
+import { DayPlan } from './DayPlan';
 
-type Page='notebook'|'capture'|'inbox'|'ask'|'reminders'|'settings';
+type Page='notebook'|'capture'|'inbox'|'ask'|'reminders'|'settings'|'plan';
 const navigation = [
   {id:'capture',label:'Записать мысль',short:'Запись',icon:PenLine},
   {id:'notebook',label:'Заметки',short:'Заметки',icon:NotebookPen},
   {id:'inbox',label:'Входящие',short:'Входящие',icon:Inbox},
+  {id:'plan',label:'План на день',short:'План',icon:ListChecks},
   {id:'reminders',label:'Напоминания',short:'Напоминания',icon:Bell},
   {id:'ask',label:'Найти в записях',icon:Search},
   {id:'settings',label:'Настройки',icon:Settings2},
@@ -60,7 +63,7 @@ export default function App() {
   const pendingFiles=useLiveQuery(()=>db.attachments.where('transfer').equals('pending').toArray(),[])??[];
   const reminders=useLiveQuery(()=>db.reminders.orderBy('remindAt').toArray(),[]) ?? [];
   const queue=useLiveQuery(()=>db.queue.toArray(),[]) ?? [];
-  const meta=useLiveQuery(()=>db.meta.toArray(),[]) ?? [];
+  const meta=useLiveQuery(()=>db.meta.where('key').anyOf('lastSync','syncing','syncError').toArray(),[]) ?? [];
   const lastSync=meta.find(m=>m.key==='lastSync')?.value as string|undefined;
   const syncError=meta.find(m=>m.key==='syncError')?.value as string|undefined;
   const syncing=Number(meta.find(m=>m.key==='syncing')?.value ?? 0)>clock-60000;
@@ -186,7 +189,7 @@ export default function App() {
     }
     const url=URL.createObjectURL(new Blob([contents],{type:'application/json'}));
     const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
-    setMessage('RAW-заметки, напоминания и очередь экспортированы');
+    setMessage('Заметки, папки, планы, напоминания и очередь экспортированы');
   }
   async function updateReminder(item:Reminder,patch:Partial<Reminder>) {await saveReminder({...item,...patch});await scheduleSync();}
   async function applyNativeReminderActions() {
@@ -265,7 +268,7 @@ export default function App() {
   const recent = allRows.slice(0,4);
   const remaining = MAX_TEXT-(title.trim()?title.trim().length+4:0)-text.length;
 
-  return <div className="app-shell">
+  return <FolderProvider><div className="app-shell">
     <aside className="sidebar">
       <a className="brand" href="#" onClick={e=>{e.preventDefault();openPage('capture');}}>
         <span className="brand-symbol"><Terminal size={25} strokeWidth={2.5}/></span>
@@ -299,7 +302,7 @@ export default function App() {
         {page==='capture'&&<>
           <div className="page-heading">
             <h1>Быстрая запись</h1>
-            <span className="today"><CalendarDays size={16}/>{today.format(clock)}</span>
+            <button className="today" onClick={()=>openPage('plan')} title="Открыть план на день"><CalendarDays size={16}/>{today.format(clock)}</button>
           </div>
           <section className="capture-panel" aria-label="Новая запись">
             <div className="capture-modes">
@@ -334,6 +337,7 @@ export default function App() {
               <Empty icon={<FileText size={26}/>} title="Здесь появятся ваши записи" text="Можно писать без интернета. Записи сохраняются на устройстве."/>}
           </section>
         </>}
+        <DayPlan visible={page==='plan'} today={localDate(new Date(clock)).slice(0,10)}/>
         {page==='notebook'&&<>
           <PageHeading title="Заметки" description={feed.enabled?'Здесь собраны записи с устройства, из старого блокнота и от агента.':'Тексты и расшифровки с историей изменений.'}/>
           <div className="create-actions">{createActions}</div>
@@ -376,6 +380,7 @@ export default function App() {
     {historyRow&&<HistoryDialog row={historyRow} onClose={()=>setHistoryRow(undefined)}/>}
     {selected&&<Modal title={noteIdentity(selected).kind==='note'?'Заметка':'Идея'} onClose={()=>setSelected(undefined)}>
       <div className="note-detail-meta"><span>{date(selected.clientCreatedAt)}</span><span>{statusLabels[originals.find(n=>n.id===selected.id)?.status??selected.status]}</span></div>
+      <NoteFolder row={selected}/>
       <pre className="raw-text">{selected.text}</pre>
       {linked&&<button className="text-button" onClick={()=>{setSelected(undefined);setHistoryRow({group:linked,match:linked.versions[0]});}}>Другие версии в источниках · {linked.versions.length}</button>}
       {noteIdentity(selected).kind==='note'&&originals.some(n=>n.id!==selected.id&&noteIdentity(n).rootId===noteIdentity(selected).rootId)&&<details className="note-history">
@@ -393,7 +398,7 @@ export default function App() {
     {reminderEditor&&<ReminderForm initial={reminderEditor} onClose={()=>setReminderEditor(undefined)} onSave={async (input,files)=>{
       const id=input.id??crypto.randomUUID();await saveReminder({...input,id},db,await prepareFiles(files,'reminder',id));setReminderEditor(undefined);setMessage('Напоминание сохранено локально');void scheduleSync();
     }}/>}
-  </div>;
+  </div></FolderProvider>;
 }
 
 function PageHeading({title,description}:{title:string;description?:string}) {

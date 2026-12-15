@@ -1,4 +1,5 @@
 @import url('./type.css');
+@import url('./organization.css');
 
 :root {
   font: 15px/1.5 'Segoe UI', system-ui, sans-serif;
@@ -345,7 +346,7 @@ body:has(dialog[open]) { overflow:hidden }
   .topbar { padding:calc(7px + env(safe-area-inset-top,0px)) 14px 7px; gap:12px; min-height:60px }
   .mobile-tabs {
     position:fixed; z-index:5; bottom:0; left:0; right:0; height:var(--bar); display:grid;
-    grid-template-columns:1fr 1fr 1fr 1.3fr; background:var(--sidebar); border-top:1px solid var(--line);
+    grid-template-columns:1fr 1fr 1.2fr .85fr 1.55fr; background:var(--sidebar); border-top:1px solid var(--line);
     padding:3px 4px calc(3px + var(--inset));
   }
   .mobile-tabs button { font-size:clamp(11px,3vw,13px); color:var(--muted); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; border-radius:10px; outline-offset:-2px }
